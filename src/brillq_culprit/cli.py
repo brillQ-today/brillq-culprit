@@ -1,0 +1,141 @@
+"""Command line: brillq-culprit analyze | bench."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from . import __version__
+from ._console import echo, run_cli
+from .attribute import Attribution, attribute
+from .judge import PROTOCOLS
+from .trace import load
+from .whowhen import BASELINES, Case, evaluate, random_baseline
+from .whowhen import load as load_cases
+
+HELP = """Find which agent and which step made a multi-agent task fail.
+
+examples:
+  brillq-culprit analyze run.json
+  brillq-culprit analyze run.json --expected "17.056" --markdown
+  brillq-culprit analyze run.json --judge mypackage.judges:gpt --protocol shortlist
+  brillq-culprit bench path/to/Who&When --split test
+"""
+
+
+def _judge(spec: str | None) -> Callable[[str], str] | None:
+    if not spec:
+        return None
+    module, _, name = spec.partition(":")
+    if not name:
+        raise SystemExit("--judge must be module:function")
+    return getattr(importlib.import_module(module), name)
+
+
+def _markdown(result: Attribution, trace: Any) -> str:
+    lines = ["## Failure attribution", ""]
+    if result.step is None:
+        return "\n".join([*lines, "No responsible step found.", ""])
+    lines += [f"- Decisive step: **{result.step}** ({result.agent})", f"- Why: {result.reason}",
+              f"- Method: {result.method}", ""]
+    if result.candidates:
+        lines += ["| Step | Agent | Score | Evidence |", "|---|---|---|---|"]
+        for c in result.candidates[:8]:
+            reasons = "; ".join(s.reason for s in c.signals).replace("|", "\\|")
+            lines.append(f"| {c.step} | {c.agent} | {c.score:.1f} | {reasons} |")
+    return "\n".join(lines) + "\n"
+
+
+def _analyze(args: argparse.Namespace) -> int:
+    trace = load(args.trace, question=args.question or "", tool_agents=set(args.tool_agent))
+    judge = _judge(args.judge)
+    if judge is not None:
+        result = PROTOCOLS[args.protocol](trace, judge, args.expected)
+    else:
+        result = attribute(trace, args.expected)
+    if args.json:
+        echo(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+    elif args.markdown:
+        echo(_markdown(result, trace))
+    else:
+        echo(result.to_text(trace, limit=args.top))
+    return 0
+
+
+def _bench(args: argparse.Namespace) -> int:
+    cases = load_cases(args.folder)
+    if args.split != "all":
+        cases = [c for c in cases if c.split == args.split]
+    judge = _judge(args.judge)
+
+    def method(case: Case) -> Attribution:
+        truth = case.ground_truth if args.with_truth else None
+        if args.method in BASELINES:
+            return BASELINES[args.method](case)
+        if judge is not None:
+            return PROTOCOLS[args.method](case.trace, judge, truth)
+        return attribute(case.trace, truth)
+
+    if args.method in PROTOCOLS and judge is None:
+        raise SystemExit(f"--method {args.method} needs --judge module:function")
+    report = {}
+    for subset in ("Algorithm-Generated", "Hand-Crafted"):
+        sub = [c for c in cases if c.subset == subset]
+        if not sub:
+            continue
+        result = evaluate(sub, method)
+        base = random_baseline(sub)
+        report[subset] = {"cases": result["cases"], "agent_accuracy": round(result["agent_accuracy"], 4),
+                          "step_accuracy": round(result["step_accuracy"], 4),
+                          "random_agent": round(base["agent_accuracy"], 4), "random_step": round(base["step_accuracy"], 4)}
+        echo(f"{subset:20} n={result['cases']:3}  agent {result['agent_accuracy']:.1%}  step {result['step_accuracy']:.1%}"
+              f"  (random: agent {base['agent_accuracy']:.1%}, step {base['step_accuracy']:.1%})")
+    if args.json:
+        echo(json.dumps(report, indent=2))
+    return 0
+
+
+def _main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="brillq-culprit", description=HELP,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version=f"brillq-culprit {__version__}")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("demo", help="a short tour on built-in sample data, no setup needed")
+
+    p = sub.add_parser("analyze", help="attribute the failure in one trace")
+    p.add_argument("trace", help="messages JSON, {\"history\": [...]}, OTLP JSON or JSON lines")
+    p.add_argument("--question", help="the task, when the trace does not start with it")
+    p.add_argument("--expected", help="the correct answer, when known")
+    p.add_argument("--tool-agent", action="append", default=[], help="agent that only runs tools (repeatable)")
+    p.add_argument("--judge", help="module:function taking a prompt and returning the model's answer")
+    p.add_argument("--protocol", choices=sorted(PROTOCOLS), default="shortlist")
+    p.add_argument("--top", type=int, default=5)
+    fmt = p.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true")
+    fmt.add_argument("--markdown", action="store_true")
+
+    p = sub.add_parser("bench", help="measure a method on the Who&When benchmark")
+    p.add_argument("folder", help="the Who&When folder of github.com/mingyin1/Agents_Failure_Attribution")
+    p.add_argument("--split", choices=["dev", "test", "all"], default="test")
+    p.add_argument("--method", default="signals", choices=["signals", *sorted(BASELINES), *sorted(PROTOCOLS)])
+    p.add_argument("--judge", help="module:function for the judge protocols")
+    p.add_argument("--with-truth", action="store_true", help="give the correct answer to the method")
+    p.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    return {"analyze": _analyze, "bench": _bench}[args.cmd](args)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point: welcome screen without arguments, the demo, and messages instead of tracebacks."""
+    from . import demo
+
+    return run_cli(_main, "brillq-culprit", argv, intro=demo.intro, demo=demo.run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

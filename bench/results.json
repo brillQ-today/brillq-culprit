@@ -1,0 +1,69 @@
+{
+  "split": "test",
+  "results": {
+    "Algorithm-Generated with ground truth": {
+      "cases": 65,
+      "agent_accuracy": 0.6308,
+      "agent_ci95": [
+        0.5092,
+        0.7377
+      ],
+      "step_accuracy": 0.4308,
+      "step_ci95": [
+        0.3176,
+        0.5517
+      ],
+      "step_accuracy_within_1": 0.5385,
+      "random_agent": 0.4077,
+      "random_step": 0.1208
+    },
+    "Algorithm-Generated without ground truth": {
+      "cases": 65,
+      "agent_accuracy": 0.6,
+      "agent_ci95": [
+        0.4786,
+        0.7103
+      ],
+      "step_accuracy": 0.4154,
+      "step_ci95": [
+        0.3036,
+        0.5366
+      ],
+      "step_accuracy_within_1": 0.5231,
+      "random_agent": 0.4077,
+      "random_step": 0.1208
+    },
+    "Hand-Crafted with ground truth": {
+      "cases": 25,
+      "agent_accuracy": 0.52,
+      "agent_ci95": [
+        0.335,
+        0.6997
+      ],
+      "step_accuracy": 0.08,
+      "step_ci95": [
+        0.0222,
+        0.2497
+      ],
+      "step_accuracy_within_1": 0.12,
+      "random_agent": 0.41,
+      "random_step": 0.0321
+    },
+    "Hand-Crafted without ground truth": {
+      "cases": 25,
+      "agent_accuracy": 0.44,
+      "agent_ci95": [
+        0.2667,
+        0.6293
+      ],
+      "step_accuracy": 0.08,
+      "step_ci95": [
+        0.0222,
+        0.2497
+      ],
+      "step_accuracy_within_1": 0.12,
+      "random_agent": 0.41,
+      "random_step": 0.0321
+    }
+  }
+}
