@@ -3,33 +3,33 @@
   "results": {
     "Algorithm-Generated with ground truth": {
       "cases": 65,
-      "agent_accuracy": 0.6154,
+      "agent_accuracy": 0.6462,
       "agent_ci95": [
-        0.4938,
-        0.7241
+        0.5247,
+        0.7512
       ],
-      "step_accuracy": 0.4308,
+      "step_accuracy": 0.4769,
       "step_ci95": [
-        0.3176,
-        0.5517
+        0.3602,
+        0.5962
       ],
-      "step_accuracy_within_1": 0.5385,
+      "step_accuracy_within_1": 0.5846,
       "random_agent": 0.4077,
       "random_step": 0.1208
     },
     "Algorithm-Generated without ground truth": {
       "cases": 65,
-      "agent_accuracy": 0.6,
+      "agent_accuracy": 0.5846,
       "agent_ci95": [
-        0.4786,
-        0.7103
+        0.4634,
+        0.6964
       ],
       "step_accuracy": 0.4154,
       "step_ci95": [
         0.3036,
         0.5366
       ],
-      "step_accuracy_within_1": 0.5231,
+      "step_accuracy_within_1": 0.5385,
       "random_agent": 0.4077,
       "random_step": 0.1208
     },

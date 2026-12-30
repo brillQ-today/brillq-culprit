@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://github.com/brillQ824/brillq-culprit/actions/workflows/ci.yml"><img alt="Status of the tests on Linux, macOS and Windows" src="https://img.shields.io/github/actions/workflow/status/brillQ824/brillq-culprit/ci.yml?branch=main&style=flat-square&labelColor=2A2F35&logo=github&logoColor=white&label=tests%20on%20Linux%20%C2%B7%20macOS%20%C2%B7%20Windows"></a>
   <a href="https://github.com/brillQ824/brillq-culprit/tree/coverage"><img alt="Share of the code that the tests run" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FbrillQ824%2Fbrillq-culprit%2Fcoverage%2Fbadge.json&style=flat-square&labelColor=2A2F35"></a>
+  <a href="validation/README.md"><img alt="Status of the measurement on data made by others" src="https://img.shields.io/github/actions/workflow/status/brillQ824/brillq-culprit/validation.yml?branch=main&style=flat-square&labelColor=2A2F35&logo=github&logoColor=white&label=measured%20on%20data%20of%20others"></a>
   <br>
   <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-C9971C?style=flat-square&labelColor=2A2F35&logo=python&logoColor=white">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-C9971C?style=flat-square&labelColor=2A2F35">
@@ -23,6 +24,7 @@
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-every-result-is-a-picture">Pictures and reports</a> ·
   <a href="#-side-by-side">Side by side</a> ·
+  <a href="#-measured-on-data-made-by-others">Measured</a> ·
   <a href="#-usage">Usage</a> ·
   <a href="#-the-brillq-family">The brillQ family</a>
 </p>
@@ -34,7 +36,7 @@
   </tr>
   <tr>
     <td width="50%" valign="top"><b>🆓 No model needed</b><br>No API key, no cost, the same answer every time. A model judge can be added for subtle mistakes.</td>
-    <td width="50%" valign="top"><b>📊 Measured in the open</b><br>A harness for the public Who&When benchmark, with the weak spots reported next to the strong ones.</td>
+    <td width="50%" valign="top"><b>📏 Measured against experts</b><br>Compared with the marks of people on three public collections of failed runs, weak spots included.</td>
   </tr>
 </table>
 
@@ -76,12 +78,29 @@ brillq-culprit demo --report demo.html
 
 | | Reading the log | Asking a model about the whole log | brillQ Culprit |
 |---|:---:|:---:|:---:|
-| Looks for the first mistake, not the last visible one | with patience | sometimes | ✅, [measured](#-on-the-whowhen-benchmark) |
+| Looks for the first mistake, not the last visible one | with patience | sometimes | ✅, [measured](#-measured-on-data-made-by-others) |
 | Every verdict points at its evidence | — | — | ✅ |
 | Same answer every time | — | — | ✅ |
 | Cost per run | your time | tokens for the whole log | none |
 | Log stays on your machine | ✅ | only with a local model | ✅ |
 | Mistakes that leave no trace in the text | ✅ | sometimes | with a model judge |
+
+## 📏 Measured on data made by others
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/measured-dark.svg">
+    <img src="docs/measured-light.svg" alt="In 42 of 100 runs it names the step that experts marked. The decisive step, as experts marked it (65 failed runs of automatically built teams): brillQ Culprit, right answer known 47.7%, brillQ Culprit 41.5%, the first step with an error word 26.2%. A step in which experts marked an error (114 runs on research questions): brillQ Culprit 50.0%, the first step of the agent 35.1%. The root cause in customer service (29 runs; what went wrong rarely shows in the log): brillQ Culprit 3.4%, the first step with an error word 17.2%. Missed: wrong decisions that work. A whole order is cancelled instead of one item, and the log looks fine." width="100%">
+  </picture>
+</p>
+
+Three research groups published failed runs of agents and had people mark what went wrong: [Who&When](https://github.com/mingyin1/Agents_Failure_Attribution), [TRAIL](https://github.com/patronus-ai/trail-benchmark) and [AgentRx](https://github.com/microsoft/AgentRx). brillQ Culprit read the same logs, without a model and without tuning on the runs that these figures come from.
+
+- **Mistakes that leave a trace are found.** In automatically built teams it names the decisive step in 41.5% of the runs, and in 47.7% when it knows the right answer. The best simple rule reaches 26.2%. On research questions the step it names has a marked error in 50.0% of the runs, against 35.1%.
+- **Wrong decisions that work are missed.** An agent cancels a whole order instead of one item, every call succeeds, and the log looks fine. On such customer service runs, and on those of Magentic-One, a simple rule does as well or better. For these there are the [model judges](#-in-python).
+- **People do not agree either.** Two groups marked the same 44 runs and chose the same step in 36% of them. More in [validation/README.md](validation/README.md).
+
+brillQ ran the measurement; the data and the labels are the work of others. [GitHub repeats it](https://github.com/brillQ824/brillq-culprit/actions/workflows/validation.yml) after every change of the code, and so can you: `python validation/run.py --check`. If you try the library on data of your own, [tell us what came out](https://github.com/brillQ824/brillq-culprit/issues/new?template=2-measurement.yml), good or bad.
 
 ## 💡 In plain words
 
@@ -155,27 +174,21 @@ result = shortlist(trace, judge)              # one model call, two when it reje
 
 `brillq-culprit analyze run.json --judge mypackage.judges:judge --protocol shortlist` does the same from the command line.
 
-## 📊 On the Who&When benchmark
+## 📊 Measure your own judge
 
-[Who&When](https://github.com/mingyin1/Agents_Failure_Attribution) (Zhang et al., ICML 2025) holds failed runs of multi-agent systems with the responsible agent and the decisive step marked by people: 126 runs of automatically built agent teams (algorithm-generated) and 58 runs of the Magentic-One system (hand-crafted). The cases are split in half by a hash of their id. The evidence rules and their weights were designed on one half; the table shows the other half, which was not used to tune them. No model was called.
+The harness for the [Who&When benchmark](https://github.com/mingyin1/Agents_Failure_Attribution) (Zhang et al., ICML 2025) is part of the tool. It measures the evidence alone, two simple rules or any model judge, with the measures of the paper and on a fixed half of the runs:
 
-| Method | Algorithm-generated, 65 runs: agent / step | Hand-crafted, 25 runs: agent / step |
+```bash
+brillq-culprit bench path/to/Who&When
+brillq-culprit bench path/to/Who&When --method shortlist --judge mypackage.judges:judge
+```
+
+| All 184 runs, right answer known | Automatically built teams, 126 runs: agent / step | Magentic-One, 58 runs: agent / step |
 |---|---|---|
-| brillQ Culprit, evidence only, with the correct answer | 61.5% / 43.1% | 56.0% / 12.0% |
-| brillQ Culprit, evidence only, without the correct answer | 60.0% / 41.5% | 48.0% / 12.0% |
-| Random guess among acting agents and steps | 40.8% / 12.1% | 41.0% / 3.2% |
-| First step after the opening one | 50.8% / 24.6% | 28.0% / 0.0% |
-| First step of the second agent to speak | 40.0% / 24.6% | 64.0% / 16.0% |
+| brillQ Culprit, evidence only | 60.3% / 43.7% | 55.2% / 12.1% |
+| Best result of a GPT-4o judge in the paper (its Table 1) | 54.3% / 25.5% | 55.2% / 8.8% |
 
-On all 184 runs the evidence-only method scores 59.5% / 40.5% (algorithm-generated) and 55.2% / 12.1% (hand-crafted) with the correct answer. For reference, the Who&When paper reports for GPT-4o judges on the whole benchmark at most 54.3% agent and 25.5% step accuracy on the algorithm-generated runs, and at most 55.2% and 8.8% on the hand-crafted ones (its Table 1).
-
-What this shows, and what it does not:
-
-- On the algorithm-generated runs, where mistakes leave traces such as invented data and failed code, the evidence alone finds the decisive step more than three times as often as a random guess, and clearly more often than either positional rule.
-- On the hand-crafted runs, the mistakes are judgement calls (clicking the wrong result, trusting a search snippet) that leave no trace a rule can read. There the evidence barely beats chance, and the simple rule "first step of the second agent" does better. Use a model judge for runs like these.
-- The samples are small: 25 hand-crafted runs give a 95% confidence interval of 4% to 30% for step accuracy. The paper's numbers cover all runs and count agents differently for its random baseline, so the comparison is indicative.
-
-Reproduce with `python bench/run_bench.py path/to/Who&When` (results in `bench/results.json`) or measure your own judge with `brillq-culprit bench path/to/Who&When --method shortlist --judge mypackage.judges:judge`.
+Read this table with care: the evidence rules were designed on one half of these runs. The [figures above](#-measured-on-data-made-by-others) are from the other half. `python bench/run_bench.py path/to/Who&When` writes them to `bench/results.json`.
 
 ## 🤖 Agent Skill
 
@@ -186,7 +199,7 @@ Reproduce with `python bench/run_bench.py path/to/Who&When` (results in `bench/r
 - Evidence rules read text. They find mistakes that leave marks (errors, assumptions, values from nowhere, loops) and miss wrong decisions that look like ordinary work.
 - "Unsupported values" means a number no earlier step or tool produced. Values an agent computed in its head or knows correctly are also reported; read the reason before acting on it.
 - The judge protocols send the log to the model you choose; long logs are cut to about 1,500 characters per step.
-- The benchmark covers two kinds of system. Other frameworks may need `--tool-agent` to name agents that only run tools.
+- The measurements cover a handful of agent systems. Logs of others may need `--tool-agent` to name agents that only run tools.
 
 ## 🧰 The brillQ family
 
@@ -212,6 +225,7 @@ Ten small tools for people who build with AI agents. Each works on its own, has 
 | **Tests** | [run on GitHub](https://github.com/brillQ824/brillq-culprit/actions/workflows/ci.yml) after every change and every week: Linux with Python 3.10 to 3.15, Windows and macOS with Python 3.13, together with checks of types and style |
 | **The family** | [one agent that uses all ten](https://github.com/brillQ824/brillQ/tree/main/integration): after every push this library [runs together with the nine others](https://github.com/brillQ824/brillq-culprit/actions/workflows/family.yml) |
 | **Coverage** | [a public page](https://github.com/brillQ824/brillq-culprit/tree/coverage) shows for every file which lines and branches the tests run |
+| **Validation** | [validation/](validation/README.md): the library measured on data and labels made by others, with what it misses; [repeated on GitHub](https://github.com/brillQ824/brillq-culprit/actions/workflows/validation.yml) after every change of the code |
 | **Security** | [SECURITY.md](SECURITY.md): what the library touches, its known limits, and how to report a vulnerability |
 | **Contributions** | [CONTRIBUTING.md](CONTRIBUTING.md): where to start, how to set up, and what we look for |
 | **Citation** | [CITATION.cff](CITATION.cff), also behind "Cite this repository" on GitHub |

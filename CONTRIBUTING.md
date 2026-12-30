@@ -65,6 +65,7 @@ GitHub runs the same checks for every pull request, on Linux with Python 3.10 to
 | [`whowhen.py`](src/brillq_culprit/whowhen.py) | The Who&When benchmark (Zhang et al., ICML 2025): failure logs of multi-agent systems with the responsible agent and decisive step annotated by people |
 | [`bench/`](bench) | the measurements behind the figures in the README |
 | [`examples/`](examples) | files that the README and the tests use |
+| [`validation/`](validation) | measurements on data made by others |
 | [`skills/`](skills) | the skill that teaches coding agents to use the library |
 | [`tests/`](tests) | the tests; `test_console.py` and `test_report.py` are the same in every brillQ library |
 | `_console.py`, `_stage.py` | terminal output and drawing, the same files in all ten brillQ libraries: please open an issue before you change them |
