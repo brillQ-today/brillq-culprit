@@ -89,6 +89,8 @@ brillq-culprit demo --report demo.html
 
 <p align="center">
   <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/measured-phone-dark.svg">
+    <source media="(max-width: 700px)" srcset="docs/measured-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/measured-dark.svg">
     <img src="docs/measured-light.svg" alt="In 42 of 100 runs it names the step that experts marked. The decisive step, as experts marked it (65 failed runs of automatically built teams): brillQ Culprit, right answer known 47.7%, brillQ Culprit 41.5%, the first step with an error word 26.2%. A step in which experts marked an error (114 runs on research questions): brillQ Culprit 50.0%, the first step of the agent 35.1%. The root cause in customer service (29 runs; what went wrong rarely shows in the log): brillQ Culprit 3.4%, the first step with an error word 17.2%. Missed: wrong decisions that work. A whole order is cancelled instead of one item, and the log looks fine." width="100%">
   </picture>
