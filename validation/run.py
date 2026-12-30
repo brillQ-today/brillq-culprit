@@ -168,7 +168,7 @@ class Run:
     def _model_call(self, span: dict[str, Any], unit: str, agent: str) -> int:
         a = span["span_attributes"]
         text = str(a.get("llm.output_messages.0.message.content") or "")
-        calls = []
+        calls: list[tuple[str, str]] = []
         while (name := a.get(f"llm.output_messages.0.message.tool_calls.{len(calls)}.tool_call.function.name")) is not None:
             calls.append((str(name), str(a.get(
                 f"llm.output_messages.0.message.tool_calls.{len(calls)}.tool_call.function.arguments") or "")))
@@ -196,6 +196,11 @@ def category(raw: str) -> str:
 
 def culprit(trace: Trace) -> int | None:
     return attribute(trace).step
+
+
+def guesses(traces: Iterable[Trace]) -> int:
+    """Runs where Culprit finds nothing in the log and says that the step it names is only a guess."""
+    return sum(attribute(trace).method == "fallback" for trace in traces)
 
 
 def last_step(trace: Trace) -> int | None:
@@ -237,7 +242,7 @@ def share(flags: Iterable[bool]) -> dict[str, Any]:
 
 def expected(chances: Iterable[float]) -> dict[str, Any]:
     values = list(chances)
-    return {"n": len(values), "share": round(sum(values) / len(values), 4) if values else None}
+    return {"n": len(values), "share": round(sum(values) / len(values), 6) if values else None}
 
 
 def paired(ours: list[bool], theirs: list[bool]) -> dict[str, Any]:
@@ -246,12 +251,13 @@ def paired(ours: list[bool], theirs: list[bool]) -> dict[str, Any]:
     b = sum(y and not x for x, y in zip(ours, theirs))
     n = a + b
     p = min(1.0, 2 * sum(math.comb(n, k) for k in range(min(a, b) + 1)) / 2 ** n) if n else 1.0
-    return {"only_culprit": a, "only_baseline": b, "p_value": round(p, 4)}
+    return {"only_culprit": a, "only_baseline": b, "p_value": float(f"{p:.2g}")}
 
 
 def compare(hits: dict[str, list[bool]]) -> dict[str, Any]:
-    ours = hits["brillQ Culprit"]
-    return {name: share(flags) | ({} if name == "brillQ Culprit" else {"against_culprit": paired(ours, flags)})
+    """The share of every method, and for a simple rule the paired test against each way of using Culprit."""
+    ours = [name for name in hits if name.startswith("brillQ Culprit")]
+    return {name: share(flags) | ({} if name in ours else {"against": {o: paired(hits[o], flags) for o in ours}})
             for name, flags in hits.items()}
 
 
@@ -273,11 +279,11 @@ def who_and_when(folder: Path) -> dict[str, Any]:
         given = {name: [verdict(c) for c in chosen] for name, verdict in verdicts.items()}
         chance = random_baseline(chosen)
         out[subset] = {
-            "runs": len(chosen),
+            "runs": len(chosen), "runs_without_evidence": guesses(c.trace for c in chosen),
             "agent": compare({k: [agent_match(a, c.agent) for (a, _), c in zip(v, chosen)] for k, v in given.items()})
-            | {"random": {"n": len(chosen), "share": round(chance["agent_accuracy"], 4)}},
+            | {"random": {"n": len(chosen), "share": round(chance["agent_accuracy"], 6)}},
             "step": compare({k: [s == c.step for (_, s), c in zip(v, chosen)] for k, v in given.items()})
-            | {"random": {"n": len(chosen), "share": round(chance["step_accuracy"], 4)}},
+            | {"random": {"n": len(chosen), "share": round(chance["step_accuracy"], 6)}},
         }
     return out
 
@@ -303,9 +309,11 @@ def trail(folder: Path) -> dict[str, Any]:
     earliest: dict[str, dict[str, list[bool]]] = {}
     chance: dict[str, dict[str, list[float]]] = {}
     without_errors: dict[str, int] = {}
+    traces: dict[str, list[Trace]] = {}
     lost = 0
-    found: dict[str, list[bool]] = {name: [] for name in CATEGORIES}
-    elsewhere: list[bool] = []
+    found: dict[str, dict[str, list[bool]]] = {}
+    marked_steps: dict[str, list[bool]] = {}
+    other_steps: dict[str, list[bool]] = {}
     for system, _, run, errors in trail_runs(folder):
         marked: dict[str, int] = {}
         kinds: set[tuple[str, str]] = set()
@@ -321,6 +329,7 @@ def trail(folder: Path) -> dict[str, Any]:
             continue
         order = list(dict.fromkeys(u for s, u in zip(run.steps, run.unit_of_step) if run.trace.acts(s)))
         first = next(u for u in order if marked.get(u) == max(marked.values()))
+        traces.setdefault(system, []).append(run.trace)
         for name, method in METHODS.items():
             step = method(run.trace)
             unit = None if step is None else run.unit_of_step[step]
@@ -331,19 +340,22 @@ def trail(folder: Path) -> dict[str, Any]:
         chances["first"].append(1 / len(order))
         evidence = {run.unit_of_step[s] for s in _with_evidence(run.trace)}
         for unit, kind in kinds:
-            found[kind].append(unit in evidence)
-        elsewhere += [u in evidence for u in order if u not in marked]
+            found.setdefault(system, {}).setdefault(kind, []).append(unit in evidence)
+        for unit in order:
+            (marked_steps if unit in marked else other_steps).setdefault(system, []).append(unit in evidence)
     out: dict[str, Any] = {}
     for system in ("GAIA", "SWE Bench"):
         out[system] = {
-            "runs": len(chance[system]["first"]), "runs_without_marked_errors": without_errors.get(system, 0),
+            "runs": len(traces[system]), "runs_without_marked_errors": without_errors.get(system, 0),
+            "runs_without_evidence": guesses(traces[system]),
             "named_step_has_a_marked_error": compare(named[system]) | {"random": expected(chance[system]["marked"])},
             "earliest_error_of_highest_impact": compare(earliest[system]) | {"random": expected(chance[system]["first"])},
+            "evidence_at_steps_with_a_marked_error": share(marked_steps[system]),
+            "evidence_at_steps_without_one": share(other_steps[system]),
+            "evidence_by_category": {name: share(flags) for name, flags in
+                                     sorted(found[system].items(), key=lambda item: (-len(item[1]), item[0]))},
         }
     out["labels_that_name_no_span"] = lost
-    out["evidence_by_category"] = {name: share(flags) for name, flags in
-                                   sorted(found.items(), key=lambda item: -len(item[1])) if flags}
-    out["evidence_at_steps_without_a_marked_error"] = share(elsewhere)
     return out
 
 
@@ -353,8 +365,9 @@ def _with_evidence(trace: Trace) -> set[int]:
 
 
 def _root_cause(label: dict[str, Any]) -> dict[str, Any]:
-    chosen = label["root_cause"]["failure_id"]
-    return next(f for f in label["failures"] if f["failure_id"] == chosen)
+    chosen = str(label["root_cause"]["failure_id"])  # written as text in one label
+    cause: dict[str, Any] = next(f for f in label["failures"] if str(f["failure_id"]) == chosen)
+    return cause
 
 
 def customer_service(folder: Path) -> dict[str, Any]:
@@ -364,8 +377,12 @@ def customer_service(folder: Path) -> dict[str, Any]:
     chances: list[float] = []
     by_user: list[bool] = []
     by_category: dict[str, list[int]] = {}
+    traces: list[Trace] = []
+    on_think = 0
     for label in labels:
         trace = from_messages(logs[label["trajectory_id"]])
+        traces.append(trace)
+        on_think += trace.steps[attribute(trace).step or 0].tool == "think"
         cause = _root_cause(label)
         message = cause["step_number"] - 1  # steps are counted from 1
         for name, method in METHODS.items():
@@ -377,10 +394,13 @@ def customer_service(folder: Path) -> dict[str, Any]:
         tally = by_category.setdefault(cause["failure_category"], [0, 0])
         tally[0] += hits["brillQ Culprit"][-1]
         tally[1] += 1
-    return {"runs": len(labels), "root_cause_is_the_customer": sum(by_user),
+    agent_only = [i for i, user in enumerate(by_user) if not user]
+    return {"runs": len(labels), "root_cause_is_the_customer": sum(by_user), "runs_without_evidence": guesses(traces),
+            "verdicts_on_a_think_tool_that_returns_nothing": on_think,
             "step": compare(hits) | {"random": expected(chances)},
             "step_when_the_agent_is_the_cause": compare(
-                {name: [h for h, user in zip(flags, by_user) if not user] for name, flags in hits.items()}),
+                {name: [flags[i] for i in agent_only] for name, flags in hits.items()})
+            | {"random": expected([chances[i] for i in agent_only])},
             "found_by_category": {k: {"hits": v[0], "n": v[1]} for k, v in sorted(by_category.items(), key=lambda i: -i[1][1])}}
 
 
@@ -425,34 +445,32 @@ def measure(cache: Path) -> dict[str, Any]:
 
 
 def cell(result: dict[str, Any]) -> str:
-    text = f"{result['share']:6.1%}"
+    text = f"{result['hits'] / result['n'] if 'hits' in result else result['share']:6.1%}"
     return text + (f" [{result['ci95'][0]:.0%}, {result['ci95'][1]:.0%}]" if "ci95" in result else "")
 
 
 def show(results: dict[str, Any]) -> None:
-    def table(title: str, columns: dict[str, dict[str, Any]]) -> None:
-        print(f"\n{title}")
+    def table(title: str, part: dict[str, Any], columns: dict[str, dict[str, Any]]) -> None:
+        print(f"\n{title}; no evidence in {part['runs_without_evidence']} of them")
         width = max(len(name) for column in columns.values() for name in column)
         print(" " * (width + 2) + "".join(f"{name:<26}" for name in columns))
         for name in dict.fromkeys(name for column in columns.values() for name in column):
             print(f"  {name:<{width}}" + "".join(f"{cell(column[name]):<26}" for column in columns.values()))
 
     for subset, part in results["who_and_when_held_out"].items():
-        table(f"Who&When, {subset}, held-out half, {part['runs']} runs", {"agent": part["agent"], "step": part["step"]})
+        table(f"Who&When, {subset}, held-out half, {part['runs']} runs", part, {"agent": part["agent"], "step": part["step"]})
     for system in ("GAIA", "SWE Bench"):
         part = results["trail"][system]
-        table(f"TRAIL, {system}, {part['runs']} runs with marked errors",
+        table(f"TRAIL, {system}, {part['runs']} runs with marked errors", part,
               {"has a marked error": part["named_step_has_a_marked_error"],
                "earliest, highest impact": part["earliest_error_of_highest_impact"]})
-    print("\nTRAIL, share of marked steps where Culprit has evidence, by category")
-    for name, result in results["trail"]["evidence_by_category"].items():
-        print(f"  {name:<34} n={result['n']:<4} {cell(result)}")
-    rest = results["trail"]["evidence_at_steps_without_a_marked_error"]
-    print(f"  {'(steps without a marked error)':<34} n={rest['n']:<4} {cell(rest)}")
+        print(f"  share of steps where Culprit has evidence: with a marked error "
+              f"{cell(part['evidence_at_steps_with_a_marked_error'])}, without {cell(part['evidence_at_steps_without_one'])}")
+        print("  by category:", ", ".join(f"{name} {v['hits']}/{v['n']}" for name, v in part["evidence_by_category"].items()))
     part = results["agentrx_customer_service"]
-    table(f"AgentRx, customer service, {part['runs']} runs ({part['root_cause_is_the_customer']} caused by the customer)",
-          {"root cause step": part["step"], "agent is the cause": part["step_when_the_agent_is_the_cause"]
-           | {"random": {"share": math.nan}}})
+    table(f"AgentRx, customer service, {part['runs']} runs ({part['root_cause_is_the_customer']} caused by the customer)", part,
+          {"root cause step": part["step"], "agent is the cause": part["step_when_the_agent_is_the_cause"]})
+    print(f"  verdicts on a think tool that returns nothing: {part['verdicts_on_a_think_tool_that_returns_nothing']}")
     print("  found by category:", ", ".join(f"{k} {v['hits']}/{v['n']}" for k, v in part["found_by_category"].items()))
     part = results["two_groups_of_annotators"]
     print(f"\nTwo groups of annotators on the same {part['runs']} runs: same agent {cell(part['same_agent'])}, "
