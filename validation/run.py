@@ -1,0 +1,491 @@
+"""Measure brillQ Culprit on failed agent runs whose mistakes were marked by other people.
+
+    python validation/run.py            download, measure, print the tables, write results.json
+    python validation/run.py --check    measure again and exit 1 when a figure differs from results.json
+
+What is measured was written down before the library was run on TRAIL and AgentRx:
+
+- Who&When: the named agent and the named step are the ones the annotators marked (the measures of the
+  paper). Only the half of the runs that was not used to design the rules (``Case.split == "test"``).
+- TRAIL: annotators marked every error they found in a trace, with its impact, and no single decisive
+  step. Counted is (1) whether the step that Culprit names carries a marked error, and (2) whether it is
+  the earliest step with an error of the highest impact in that trace, the closest these labels come to
+  "the decisive step". A step is one model call of an agent with the tool call it makes and its result.
+- AgentRx: the step that the annotators marked as the root cause of a failed customer service run.
+- The same 44 runs were marked by two groups of annotators (Who&When and AgentRx). How often the two
+  groups name the same step shows how well the question can be answered at all.
+
+Baselines on the same steps: a random step (its expected value), the last step, the first step after the
+opening one, and the first step with an error word in it. No model is called, and the correct answer is given
+to the library only where it says so.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+from brillq_culprit import Step, Trace, attribute, from_messages
+from brillq_culprit.whowhen import BASELINES, Case, agent_match, random_baseline
+from brillq_culprit.whowhen import load as load_cases
+
+HERE = Path(__file__).resolve().parent
+SOURCES: dict[str, dict[str, Any]] = {
+    "whowhen": {
+        "name": "Who&When (Zhang et al., ICML 2025, arXiv 2505.00212)",
+        "url": "https://github.com/mingyin1/Agents_Failure_Attribution",
+        "commit": "b2bae5c5b06d681d04ea5e9b63b7a30525c04925",
+        "licence": "MIT",
+        "paths": ["/Who&When/"],
+    },
+    "trail": {
+        "name": "TRAIL (Deshpande et al., 2025, arXiv 2505.08638)",
+        "url": "https://github.com/patronus-ai/trail-benchmark",
+        "commit": "0ffbed9db859b4a66250dc783fa4dccf86869595",
+        "licence": "MIT",
+        "paths": ["/benchmarking/data/", "/benchmarking/processed_annotations_gaia/",
+                  "/benchmarking/processed_annotations_swe_bench/"],
+    },
+    "agentrx": {
+        "name": "AgentRx (Barke et al., 2026, arXiv 2602.02475)",
+        "url": "https://github.com/microsoft/AgentRx",
+        "commit": "7a18c79708e7671be15124460f4f7296107c2a55",
+        "licence": "MIT",
+        "paths": ["/data/ground_truth/", "/data/tau_retail/tau_dataset_failed.json"],
+    },
+}
+ERROR_WORD = re.compile(r"error|exception|traceback|failed|failure", re.I)
+IMPACT = {"HIGH": 3, "MEDIUM": 2, "LOW": 1}
+CATEGORIES = (  # the taxonomy of TRAIL, as listed in the scoring script of its authors
+    "Language-only", "Tool-related", "Poor Information Retrieval", "Incorrect Memory Usage",
+    "Tool Output Misinterpretation", "Incorrect Problem Identification", "Tool Selection Errors",
+    "Formatting Errors", "Instruction Non-compliance", "Tool Definition Issues", "Environment Setup Errors",
+    "Rate Limiting", "Authentication Errors", "Service Errors", "Resource Not Found", "Resource Exhaustion",
+    "Timeout Issues", "Context Handling Failures", "Resource Abuse", "Goal Deviation", "Task Orchestration")
+
+Method = Callable[[Trace], int | None]
+
+
+# --- data ------------------------------------------------------------------------------------------------
+
+def fetch(key: str, cache: Path) -> Path:
+    """The files of a source at its pinned commit, and nothing else of the repository."""
+    source = SOURCES[key]
+    folder = cache / f"{key}-{source['commit'][:12]}"
+    if (folder / ".complete").is_file():
+        return folder
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(folder), *args], check=True, stdout=subprocess.DEVNULL)
+
+    git("init", "--quiet")
+    git("config", "remote.origin.url", source["url"])
+    git("config", "remote.origin.promisor", "true")
+    git("config", "remote.origin.partialclonefilter", "blob:none")
+    git("config", "core.autocrlf", "false")
+    git("fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", source["commit"])
+    git("sparse-checkout", "set", "--no-cone", *source["paths"])
+    git("checkout", "--quiet", "--force", "FETCH_HEAD")
+    (folder / ".complete").touch()
+    return folder
+
+
+def read_json(path: Path) -> Any:
+    """JSON; one label file of TRAIL has a comma after the last item of a list, which JSON does not allow."""
+    text = path.read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return json.loads(re.sub(r",(\s*[\]}])", r"\1", text))
+
+
+# --- TRAIL: spans as steps -------------------------------------------------------------------------------
+
+class Run:
+    """One TRAIL trace as steps the library reads, and the place of every span among them."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.steps: list[Step] = []
+        self.unit_of_step: list[str] = []      # for every step the agent step ("unit") it belongs to
+        self.unit_of_span: dict[str, str] = {}
+        self.question = ""
+        for span in data["spans"]:
+            self._visit(span, "agent", None, False, {})
+        self.trace = Trace(self.steps, self.question)
+
+    def _add(self, unit: str, agent: str, content: str, kind: str = "message", tool: str | None = None,
+             error: bool = False, **meta: Any) -> int:
+        self.steps.append(Step(len(self.steps), agent, content, kind, tool, error, meta))
+        self.unit_of_step.append(unit)
+        return len(self.steps) - 1
+
+    def _visit(self, span: dict[str, Any], agent: str, unit: str | None, inside_tool: bool,
+               managed: dict[str, str]) -> int | None:
+        """Add the steps of a span and everything below it; the number of the step it took, for a model call."""
+        attributes = span["span_attributes"]
+        kind = attributes.get("openinference.span.kind")
+        identity = span["span_id"]
+        taken: int | None = None
+        if kind == "AGENT":
+            name = span["span_name"].split(".")[0]
+            agent = managed.get("name") or name  # an agent run by another one has a name, the first one has none
+            managed = {"name": str(attributes.get("smolagents.managed_agents.0.name") or "")}
+            if not self.question:
+                self.question = str(json.loads(attributes["input.value"]).get("task") or "")
+            unit = None
+        elif kind == "CHAIN":
+            unit = identity
+        elif kind == "TOOL":
+            inside_tool = True
+        elif kind == "LLM" and unit is None:
+            unit = identity  # planning, outside the numbered steps
+        if kind == "LLM" and not inside_tool:
+            assert unit is not None
+            taken = self._model_call(span, unit, agent)
+        self.unit_of_span[identity] = unit or identity
+        author: int | None = None
+        for child in span["child_spans"]:
+            name = agent if kind in ("AGENT", "CHAIN", "TOOL", "LLM") else span["span_name"]
+            step = self._visit(child, name, unit, inside_tool, managed)
+            author = step if step is not None else author
+        if kind == "CHAIN" and unit is not None:
+            failed = span["status_code"] == "Error"
+            seen = span["status_message"] if failed else attributes.get("output.value")
+            if author is not None and (failed or seen is not None):  # what the agent got back in this step
+                tool = self.steps[author].tool or "python_interpreter"
+                self._add(unit, tool, str(seen or ""), "tool_result", tool, failed, call=author)
+        return taken
+
+    def _model_call(self, span: dict[str, Any], unit: str, agent: str) -> int:
+        a = span["span_attributes"]
+        text = str(a.get("llm.output_messages.0.message.content") or "")
+        calls = []
+        while (name := a.get(f"llm.output_messages.0.message.tool_calls.{len(calls)}.tool_call.function.name")) is not None:
+            calls.append((str(name), str(a.get(
+                f"llm.output_messages.0.message.tool_calls.{len(calls)}.tool_call.function.arguments") or "")))
+        step = -1
+        if text.strip() or not calls:
+            step = self._add(unit, agent, text)
+        for name, arguments in calls:
+            step = self._add(unit, agent, f"{name}({arguments})", "tool_call", name)
+        if span["status_code"] == "Error":
+            self._add(unit, "model", str(span["status_message"]), "tool_result", "model", True, call=step)
+        return step
+
+
+def category(raw: str) -> str:
+    """The annotators wrote some categories in more than one way ("Language-Only", "Context Handling Failure")."""
+    def plain(text: str) -> str:
+        text = re.sub(r"[^a-z]", "", text.lower()).replace("complience", "compliance")
+        return re.sub(r"(errors?|issues?|s)$", "", text)
+
+    known = {plain(name): name for name in CATEGORIES}
+    return known[plain(raw)]
+
+
+# --- methods and measures --------------------------------------------------------------------------------
+
+def culprit(trace: Trace) -> int | None:
+    return attribute(trace).step
+
+
+def last_step(trace: Trace) -> int | None:
+    return next((s.index for s in reversed(trace.steps) if trace.acts(s)), None)
+
+
+def first_step(trace: Trace) -> int | None:
+    return next((s.index for s in trace.steps[1:] if trace.acts(s)), None)
+
+
+def first_error_word(trace: Trace) -> int | None:
+    """The first step with an error word, or the step that made the call when a tool said it; else the last step."""
+    for step in trace.steps[1:]:
+        if (trace.is_tool(step) or trace.acts(step)) and ERROR_WORD.search(step.content):
+            return trace.author_of(step.index)
+    return last_step(trace)
+
+
+METHODS: dict[str, Method] = {"brillQ Culprit": culprit, "last step": last_step,
+                              "first step after the opening one": first_step,
+                              "first step with an error word": first_error_word}
+
+
+def wilson(hits: float, n: int, z: float = 1.959964) -> list[float]:
+    if n == 0:
+        return [0.0, 1.0]
+    p = hits / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return [round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)]
+
+
+def share(flags: Iterable[bool]) -> dict[str, Any]:
+    values = [bool(f) for f in flags]
+    n = len(values)
+    return {"hits": sum(values), "n": n, "share": round(sum(values) / n, 4) if n else None,
+            "ci95": wilson(sum(values), n)}
+
+
+def expected(chances: Iterable[float]) -> dict[str, Any]:
+    values = list(chances)
+    return {"n": len(values), "share": round(sum(values) / len(values), 4) if values else None}
+
+
+def paired(ours: list[bool], theirs: list[bool]) -> dict[str, Any]:
+    """Runs that only one of two methods gets right, and the exact two-sided McNemar test."""
+    a = sum(x and not y for x, y in zip(ours, theirs))
+    b = sum(y and not x for x, y in zip(ours, theirs))
+    n = a + b
+    p = min(1.0, 2 * sum(math.comb(n, k) for k in range(min(a, b) + 1)) / 2 ** n) if n else 1.0
+    return {"only_culprit": a, "only_baseline": b, "p_value": round(p, 4)}
+
+
+def compare(hits: dict[str, list[bool]]) -> dict[str, Any]:
+    ours = hits["brillQ Culprit"]
+    return {name: share(flags) | ({} if name == "brillQ Culprit" else {"against_culprit": paired(ours, flags)})
+            for name, flags in hits.items()}
+
+
+# --- the four parts --------------------------------------------------------------------------------------
+
+def who_and_when(folder: Path) -> dict[str, Any]:
+    cases = [c for c in load_cases(folder / "Who&When") if c.split == "test"]
+    out = {}
+    for subset in ("Algorithm-Generated", "Hand-Crafted"):
+        chosen = [c for c in cases if c.subset == subset]
+        verdicts: dict[str, Callable[[Case], tuple[str | None, int | None]]] = {
+            "brillQ Culprit": lambda c: _named(attribute(c.trace, c.ground_truth)),
+            "brillQ Culprit, answer not known": lambda c: _named(attribute(c.trace)),
+            "last step": lambda c: _at(c.trace, last_step(c.trace)),
+            "first step after the opening one": lambda c: _at(c.trace, first_step(c.trace)),
+            "first step with an error word": lambda c: _at(c.trace, first_error_word(c.trace)),
+            "first step of the second agent": lambda c: _named(BASELINES["second-agent-first-step"](c)),
+        }
+        given = {name: [verdict(c) for c in chosen] for name, verdict in verdicts.items()}
+        chance = random_baseline(chosen)
+        out[subset] = {
+            "runs": len(chosen),
+            "agent": compare({k: [agent_match(a, c.agent) for (a, _), c in zip(v, chosen)] for k, v in given.items()})
+            | {"random": {"n": len(chosen), "share": round(chance["agent_accuracy"], 4)}},
+            "step": compare({k: [s == c.step for (_, s), c in zip(v, chosen)] for k, v in given.items()})
+            | {"random": {"n": len(chosen), "share": round(chance["step_accuracy"], 4)}},
+        }
+    return out
+
+
+def _named(result: Any) -> tuple[str | None, int | None]:
+    return result.agent, result.step
+
+
+def _at(trace: Trace, step: int | None) -> tuple[str | None, int | None]:
+    return (None if step is None else trace.steps[step].agent), step
+
+
+def trail_runs(folder: Path) -> Iterator[tuple[str, str, Run, list[dict[str, Any]]]]:
+    root = folder / "benchmarking"
+    for system, labels in (("GAIA", "processed_annotations_gaia"), ("SWE Bench", "processed_annotations_swe_bench")):
+        for path in sorted((root / labels).glob("*.json")):
+            errors = read_json(path).get("errors") or []
+            yield system, path.stem, Run(read_json(root / "data" / system / path.name)), errors
+
+
+def trail(folder: Path) -> dict[str, Any]:
+    named: dict[str, dict[str, list[bool]]] = {}
+    earliest: dict[str, dict[str, list[bool]]] = {}
+    chance: dict[str, dict[str, list[float]]] = {}
+    without_errors: dict[str, int] = {}
+    lost = 0
+    found: dict[str, list[bool]] = {name: [] for name in CATEGORIES}
+    elsewhere: list[bool] = []
+    for system, _, run, errors in trail_runs(folder):
+        marked: dict[str, int] = {}
+        kinds: set[tuple[str, str]] = set()
+        for error in errors:
+            unit = run.unit_of_span.get(str(error["location"]))
+            if unit is None:
+                lost += 1  # the label names a span that the trace does not have
+                continue
+            marked[unit] = max(marked.get(unit, 0), IMPACT[error["impact"]])
+            kinds.add((unit, category(error["category"])))
+        if not marked:
+            without_errors[system] = without_errors.get(system, 0) + 1
+            continue
+        order = list(dict.fromkeys(u for s, u in zip(run.steps, run.unit_of_step) if run.trace.acts(s)))
+        first = next(u for u in order if marked.get(u) == max(marked.values()))
+        for name, method in METHODS.items():
+            step = method(run.trace)
+            unit = None if step is None else run.unit_of_step[step]
+            named.setdefault(system, {}).setdefault(name, []).append(unit in marked)
+            earliest.setdefault(system, {}).setdefault(name, []).append(unit == first)
+        chances = chance.setdefault(system, {"marked": [], "first": []})
+        chances["marked"].append(sum(u in marked for u in order) / len(order))
+        chances["first"].append(1 / len(order))
+        evidence = {run.unit_of_step[s] for s in _with_evidence(run.trace)}
+        for unit, kind in kinds:
+            found[kind].append(unit in evidence)
+        elsewhere += [u in evidence for u in order if u not in marked]
+    out: dict[str, Any] = {}
+    for system in ("GAIA", "SWE Bench"):
+        out[system] = {
+            "runs": len(chance[system]["first"]), "runs_without_marked_errors": without_errors.get(system, 0),
+            "named_step_has_a_marked_error": compare(named[system]) | {"random": expected(chance[system]["marked"])},
+            "earliest_error_of_highest_impact": compare(earliest[system]) | {"random": expected(chance[system]["first"])},
+        }
+    out["labels_that_name_no_span"] = lost
+    out["evidence_by_category"] = {name: share(flags) for name, flags in
+                                   sorted(found.items(), key=lambda item: -len(item[1])) if flags}
+    out["evidence_at_steps_without_a_marked_error"] = share(elsewhere)
+    return out
+
+
+def _with_evidence(trace: Trace) -> set[int]:
+    """Steps with evidence of a mistake. That an agent speaks for the first time is a prior, not evidence."""
+    return {c.step for c in attribute(trace).candidates if any(s.kind != "first-contribution" for s in c.signals)}
+
+
+def _root_cause(label: dict[str, Any]) -> dict[str, Any]:
+    chosen = label["root_cause"]["failure_id"]
+    return next(f for f in label["failures"] if f["failure_id"] == chosen)
+
+
+def customer_service(folder: Path) -> dict[str, Any]:
+    labels = read_json(folder / "data/ground_truth/tau_ground_truth.json")
+    logs = {run["task_id"]: run["traj"] for run in read_json(folder / "data/tau_retail/tau_dataset_failed.json")}
+    hits: dict[str, list[bool]] = {name: [] for name in METHODS}
+    chances: list[float] = []
+    by_user: list[bool] = []
+    by_category: dict[str, list[int]] = {}
+    for label in labels:
+        trace = from_messages(logs[label["trajectory_id"]])
+        cause = _root_cause(label)
+        message = cause["step_number"] - 1  # steps are counted from 1
+        for name, method in METHODS.items():
+            step = method(trace)
+            hits[name].append(step is not None and trace.steps[step].meta["message"] == message)
+        acting = {s.meta["message"] for s in trace.steps if trace.acts(s)}
+        chances.append((message in acting) / len(acting))
+        by_user.append(cause["failed_agent"] == "User")
+        tally = by_category.setdefault(cause["failure_category"], [0, 0])
+        tally[0] += hits["brillQ Culprit"][-1]
+        tally[1] += 1
+    return {"runs": len(labels), "root_cause_is_the_customer": sum(by_user),
+            "step": compare(hits) | {"random": expected(chances)},
+            "step_when_the_agent_is_the_cause": compare(
+                {name: [h for h, user in zip(flags, by_user) if not user] for name, flags in hits.items()}),
+            "found_by_category": {k: {"hits": v[0], "n": v[1]} for k, v in sorted(by_category.items(), key=lambda i: -i[1][1])}}
+
+
+def two_groups(whowhen: Path, agentrx: Path) -> dict[str, Any]:
+    """The runs of Who&When that the authors of AgentRx marked again."""
+    cases = {}
+    for case in load_cases(whowhen / "Who&When", ("Hand-Crafted",)):
+        path = whowhen / "Who&When" / f"{case.id}.json"
+        cases[read_json(path)["question_ID"]] = case
+    rows = []
+    for label in read_json(agentrx / "data/ground_truth/magentic_one_ground_truth.json"):
+        case, cause = cases[label["trajectory_id"]], _root_cause(label)
+        any_step = {f["step_number"] - 1 for f in label["failures"]}
+        rows.append((case, cause["failed_agent"], cause["step_number"] - 1, any_step))
+    held_out = [r for r in rows if r[0].split == "test"]
+    verdict = {r[0].id: attribute(r[0].trace) for r in held_out}
+    return {
+        "runs": len(rows),
+        "same_agent": share(agent_match(agent, c.agent) for c, agent, _, _ in rows),
+        "same_step": share(step == c.step for c, _, step, _ in rows),
+        "within_two_steps": share(abs(step - c.step) <= 2 for c, _, step, _ in rows),
+        "step_of_the_first_group_is_marked_by_the_second": share(c.step in any_step for c, _, _, any_step in rows),
+        "culprit_on_the_held_out_runs": {
+            "runs": len(held_out),
+            "step_by_the_labels_of_who_and_when": share(verdict[c.id].step == c.step for c, _, _, _ in held_out),
+            "step_by_the_labels_of_agentrx": share(verdict[c.id].step == step for c, _, step, _ in held_out),
+        },
+    }
+
+
+# --- output ----------------------------------------------------------------------------------------------
+
+def measure(cache: Path) -> dict[str, Any]:
+    folders = {key: fetch(key, cache) for key in SOURCES}
+    return {
+        "sources": {key: {k: s[k] for k in ("name", "url", "commit", "licence")} for key, s in SOURCES.items()},
+        "who_and_when_held_out": who_and_when(folders["whowhen"]),
+        "trail": trail(folders["trail"]),
+        "agentrx_customer_service": customer_service(folders["agentrx"]),
+        "two_groups_of_annotators": two_groups(folders["whowhen"], folders["agentrx"]),
+    }
+
+
+def cell(result: dict[str, Any]) -> str:
+    text = f"{result['share']:6.1%}"
+    return text + (f" [{result['ci95'][0]:.0%}, {result['ci95'][1]:.0%}]" if "ci95" in result else "")
+
+
+def show(results: dict[str, Any]) -> None:
+    def table(title: str, columns: dict[str, dict[str, Any]]) -> None:
+        print(f"\n{title}")
+        width = max(len(name) for column in columns.values() for name in column)
+        print(" " * (width + 2) + "".join(f"{name:<26}" for name in columns))
+        for name in dict.fromkeys(name for column in columns.values() for name in column):
+            print(f"  {name:<{width}}" + "".join(f"{cell(column[name]):<26}" for column in columns.values()))
+
+    for subset, part in results["who_and_when_held_out"].items():
+        table(f"Who&When, {subset}, held-out half, {part['runs']} runs", {"agent": part["agent"], "step": part["step"]})
+    for system in ("GAIA", "SWE Bench"):
+        part = results["trail"][system]
+        table(f"TRAIL, {system}, {part['runs']} runs with marked errors",
+              {"has a marked error": part["named_step_has_a_marked_error"],
+               "earliest, highest impact": part["earliest_error_of_highest_impact"]})
+    print("\nTRAIL, share of marked steps where Culprit has evidence, by category")
+    for name, result in results["trail"]["evidence_by_category"].items():
+        print(f"  {name:<34} n={result['n']:<4} {cell(result)}")
+    rest = results["trail"]["evidence_at_steps_without_a_marked_error"]
+    print(f"  {'(steps without a marked error)':<34} n={rest['n']:<4} {cell(rest)}")
+    part = results["agentrx_customer_service"]
+    table(f"AgentRx, customer service, {part['runs']} runs ({part['root_cause_is_the_customer']} caused by the customer)",
+          {"root cause step": part["step"], "agent is the cause": part["step_when_the_agent_is_the_cause"]
+           | {"random": {"share": math.nan}}})
+    print("  found by category:", ", ".join(f"{k} {v['hits']}/{v['n']}" for k, v in part["found_by_category"].items()))
+    part = results["two_groups_of_annotators"]
+    print(f"\nTwo groups of annotators on the same {part['runs']} runs: same agent {cell(part['same_agent'])}, "
+          f"same step {cell(part['same_step'])}, within two steps {cell(part['within_two_steps'])}")
+    ours = part["culprit_on_the_held_out_runs"]
+    print(f"Culprit on the {ours['runs']} of them in the held-out half: step by the labels of Who&When "
+          f"{cell(ours['step_by_the_labels_of_who_and_when'])}, by those of AgentRx {cell(ours['step_by_the_labels_of_agentrx'])}")
+
+
+def differences(stored: Any, measured: Any, path: str = "") -> list[str]:
+    if isinstance(stored, dict) and isinstance(measured, dict):
+        return [line for key in sorted({*stored, *measured}, key=str)
+                for line in differences(stored.get(key), measured.get(key), f"{path}/{key}")]
+    return [] if stored == measured else [f"{path}: stored {stored}, measured {measured}"]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Measure brillQ Culprit on failed runs marked by other people.")
+    parser.add_argument("--check", action="store_true", help="compare with results.json instead of writing it")
+    parser.add_argument("--cache", type=Path, default=HERE / ".cache", help="folder for the downloaded data")
+    args = parser.parse_args()
+    start = time.monotonic()
+    results = json.loads(json.dumps(measure(args.cache)))
+    show(results)
+    print(f"\n{time.monotonic() - start:.0f} seconds")
+    target = HERE / "results.json"
+    if not args.check:
+        target.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        return 0
+    found = differences(json.loads(target.read_text(encoding="utf-8")), results)
+    print("\n".join(found) if found else "The figures are those in results.json.")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
