@@ -1,29 +1,85 @@
 <p align="center">
-  <img src="docs/banner.png" alt="brillQ Culprit" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/result-dark.svg">
+    <img src="docs/result-light.svg" alt="The steps of a failed run in the lanes of its agents: step 3 went on with assumed numbers and everything after it builds on them" width="100%">
+  </picture>
+</p>
+
+<h1 align="center">brillQ Culprit</h1>
+
+<p align="center"><b>Which agent broke the task? Find the decisive step, not the last one.</b></p>
+
+<p align="center">
+  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-C9971C?style=flat-square&labelColor=2A2F35&logo=python&logoColor=white">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-C9971C?style=flat-square&labelColor=2A2F35">
+  <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-C9971C?style=flat-square&labelColor=2A2F35">
+  <img alt="model: optional" src="https://img.shields.io/badge/model-optional-C9971C?style=flat-square&labelColor=2A2F35">
+  <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-C9971C?style=flat-square&labelColor=2A2F35"></a>
 </p>
 
 <p align="center">
-  <b>Which agent broke the task? Find the decisive step, not the last one.</b>
-</p>
-
-<p align="center">
-  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
-  <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-D22128?logo=apache&logoColor=white"></a>
-  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2EA043">
-  <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0969DA?logo=githubactions&logoColor=white">
-  <img alt="model: optional" src="https://img.shields.io/badge/model-optional-1B9AAA">
-</p>
-
-<p align="center">
-  <a href="#-what-it-does">What it does</a> ·
   <a href="#-quick-start">Quick start</a> ·
+  <a href="#-every-result-is-a-picture">Pictures and reports</a> ·
+  <a href="#-side-by-side">Side by side</a> ·
   <a href="#-usage">Usage</a> ·
-  <a href="#-on-the-whowhen-benchmark">Who&When benchmark</a>
+  <a href="#-the-brillq-family">The brillQ family</a>
 </p>
 
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>🎯 Names the step and the agent</b><br>The earliest step after which the task could no longer succeed, with the reason in plain words.</td>
+    <td width="50%" valign="top"><b>🔎 Evidence from the log itself</b><br>Failed calls, assumptions, invented data, values from nowhere, failures reported as success.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>🆓 No model needed</b><br>No API key, no cost, the same answer every time. A model judge can be added for subtle mistakes.</td>
+    <td width="50%" valign="top"><b>📊 Measured in the open</b><br>A harness for the public Who&When benchmark, with the weak spots reported next to the strong ones.</td>
+  </tr>
+</table>
+
+## 🚀 Quick start
+
+```bash
+pip install brillq-culprit
+brillq-culprit demo
+```
+
 <p align="center">
-  <sub>Python library and command line tool by <a href="https://brillq.today">brillQ</a></sub>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.svg">
+    <img src="docs/demo-light.svg" alt="brillq-culprit demo: the command is typed, then its real output appears" width="100%">
+  </picture>
 </p>
+
+The demo runs in about a second on built-in sample data, with no API key, no network and no configuration, and the animation shows its real output. The failed run is an example; the analysis is computed and calls no model. If the command is not found, `python -m brillq_culprit demo` does the same.
+
+## 🎨 Every result is a picture
+
+`--report FILE` saves the result as a page you can send to anyone: the animated picture first, then the details in tables. It is one file that works offline, runs no scripts, loads nothing and follows the light or dark setting of the reader. A name ending in `.svg` saves the picture alone, ready for a README or a pull request.
+
+```bash
+brillq-culprit analyze run.json --report run.html
+brillq-culprit demo --report demo.html
+```
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/more-dark.svg">
+    <img src="docs/more-light.svg" alt="Another team: the exchange rate service did not answer, and the coder went on with a placeholder." width="100%">
+  </picture>
+</p>
+
+<p align="center"><sub>Another team: the exchange rate service did not answer, and the coder went on with a placeholder. Both pictures on this page are drawn by the tool from a real result.</sub></p>
+
+## 🆚 Side by side
+
+| | Reading the log | Asking a model about the whole log | brillQ Culprit |
+|---|:---:|:---:|:---:|
+| Finds the first mistake, not the last visible one | with patience | sometimes | ✅ |
+| Every verdict points at its evidence | — | — | ✅ |
+| Same answer every time | — | — | ✅ |
+| Cost per run | your time | tokens for the whole log | none |
+| Log stays on your machine | ✅ | only with a local model | ✅ |
+| Mistakes that leave no trace in the text | ✅ | sometimes | with a model judge |
 
 ## 💡 In plain words
 
@@ -44,19 +100,6 @@ What the analysis gives:
 - 📊 **Measurement**: a harness for the [Who&When benchmark](https://github.com/mingyin1/Agents_Failure_Attribution) with a fixed development and held-out split, random and positional baselines, and the same measures as the paper.
 
 It reads chat logs with agent names (AutoGen, Magentic-One, CaptainAgent and similar), OpenAI and Anthropic message lists with tool calls, OpenTelemetry GenAI spans (OTLP JSON) and plain JSON lines.
-
-## 🚀 Quick start
-
-<p align="center">
-  <img src="docs/demo.gif" alt="brillq-culprit demo: the command is typed, then its real output appears" width="100%">
-</p>
-
-```bash
-pip install brillq-culprit
-brillq-culprit demo
-```
-
-That is all it takes to see it work. The demo runs in about a second on built-in sample data, with no API key, no network and no configuration, and the animation above shows its real output. The failed run is an example; the analysis is computed and calls no model. If the command is not found, `python -m brillq_culprit demo` does the same.
 
 ## 📦 Install
 
@@ -143,9 +186,26 @@ Reproduce with `python bench/run_bench.py path/to/Who&When` (results in `bench/r
 - The judge protocols send the log to the model you choose; long logs are cut to about 1,500 characters per step.
 - The benchmark covers two kinds of system. Other frameworks may need `--tool-agent` to name agents that only run tools.
 
+## 🧰 The brillQ family
+
+Ten small tools for people who build with AI agents. Each works on its own, has no dependencies and shows its result as a picture.
+
+| | |
+|---|---|
+| [brillQ Playbook](https://github.com/brillQ824/brillq-playbook) | ten skills that teach coding agents to build agent systems |
+| [brillQ Probe](https://github.com/brillQ824/brillq-probe) | an MCP server seen the way an agent sees it |
+| [brillQ Schema](https://github.com/brillQ824/brillq-schema) | one JSON Schema for every model provider |
+| [brillQ Digest](https://github.com/brillQ824/brillq-digest) | tables and time series in a few hundred tokens |
+| [brillQ Patch](https://github.com/brillQ824/brillq-patch) | applies the patches models actually write |
+| [brillQ Flow](https://github.com/brillQ824/brillq-flow) | stops prompt injection at the tool call |
+| [brillQ Ledger](https://github.com/brillQ824/brillq-ledger) | approvals, exactly-once actions and budgets |
+| [brillQ Fuse](https://github.com/brillQ824/brillq-fuse) | a circuit breaker for runs that loop or overspend |
+| [brillQ Signal](https://github.com/brillQ824/brillq-signal) | checks agent traces against the OpenTelemetry conventions |
+| **brillQ Culprit** | finds the step that broke a failed run |
+
 ## 📄 Licence
 
-Apache License 2.0. Copyright 2026 brillQ sp. z o.o.
+Apache License 2.0. Copyright 2026 brillQ sp. z o.o. The fonts in the reports (Poppins, Caveat, JetBrains Mono) are under the SIL Open Font License 1.1.
 
 Contact: hello@brillq.today
 

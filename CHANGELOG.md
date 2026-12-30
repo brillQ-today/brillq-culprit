@@ -12,3 +12,4 @@ First public release.
 - Commands `analyze` and `bench`, example run, Agent Skill in `skills/brillq-culprit`.
 - `brillq-culprit demo`: a tour on built-in sample data that needs no setup, and an overview when the command is run without arguments.
 - Coloured output on terminals (switched off by `NO_COLOR`), one-line messages instead of tracebacks for wrong input, and `python -m brillq_culprit` as a second way to start the tool.
+- Visual reports: `brillq-culprit analyze run.json --report run.html` saves the result as an animated picture (`.svg`) or a self-contained page (`.html`), in light and dark.

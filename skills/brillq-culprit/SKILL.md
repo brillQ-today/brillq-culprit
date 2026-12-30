@@ -25,3 +25,13 @@ compatibility: Requires Python 3.10+ and the brillq-culprit package (pip install
 - The decisive step is the earliest one after which the task could not succeed; later steps that repeat the mistake are symptoms.
 - Steps are counted from 0. In logs with tool calls one message can hold several steps; the text and Markdown output then also give the message number.
 - A step blamed for a tool failure is the step that made the call, not the tool output.
+
+## Show the result to a person
+
+Save it as a page with a picture on top, one file that works offline, and give the person its path:
+
+```bash
+brillq-culprit analyze run.json --report run.html
+```
+
+A name ending in `.svg` saves the picture alone.
