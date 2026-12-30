@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 from collections import Counter
 from dataclasses import dataclass, field
@@ -9,6 +10,19 @@ from typing import Any
 
 from .signals import Signal, find
 from .trace import Trace
+
+CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def printable(text: str) -> str:
+    """Text from a log without the control codes that would steer the terminal it is shown on."""
+    return CONTROL.sub("", text)
+
+
+def where(trace: Trace | None, step: int) -> str:
+    """" (message 7 of the log)" when tool calls make step numbers differ from message numbers."""
+    message = trace.steps[step].meta.get("message", step) if trace is not None and 0 <= step < len(trace) else step
+    return "" if message == step else f" (message {message} of the log)"
 
 
 @dataclass
@@ -44,8 +58,8 @@ class Attribution:
         lines = [f"Decisive step: {self.step} ({self.agent})"]
         lines += textwrap.wrap(f"Why: {self.reason}", 92, subsequent_indent="     ")
         if trace is not None and 0 <= self.step < len(trace):
-            excerpt = " ".join(trace.steps[self.step].content.split())[:240]
-            lines += textwrap.wrap(f"Step {self.step}: {excerpt}", 92, subsequent_indent="     ")
+            excerpt = " ".join(printable(trace.steps[self.step].content).split())[:240]
+            lines += textwrap.wrap(f"Step {self.step}{where(trace, self.step)}: {excerpt}", 92, subsequent_indent="     ")
         if self.candidates:
             lines.append("")
             lines.append("Candidates:")
@@ -55,7 +69,7 @@ class Attribution:
         if self.agent_shares:
             shares = ", ".join(f"{a} {v:.0%}" for a, v in sorted(self.agent_shares.items(), key=lambda x: -x[1]))
             lines.append(f"Share of evidence by agent: {shares}")
-        return "\n".join(lines)
+        return printable("\n".join(lines))
 
 
 def candidates(trace: Trace, signals: list[Signal]) -> list[Candidate]:
@@ -71,13 +85,11 @@ def candidates(trace: Trace, signals: list[Signal]) -> list[Candidate]:
 
 def _fallback(trace: Trace) -> tuple[int | None, str]:
     """With no evidence: the first action of the most active acting agent, the usual place a run goes wrong."""
-    counts = Counter(s.agent for s in trace.steps if not trace.is_tool(s) and s.agent not in ("human", "user"))
+    counts = Counter(s.agent for s in trace.steps if trace.acts(s))
     if not counts:
         return None, ""
     agent = counts.most_common(1)[0][0]
-    first = next(s.index for s in trace.steps if s.agent == agent and s.index > 0) \
-        if any(s.agent == agent and s.index > 0 for s in trace.steps) else None
-    return first, agent
+    return next((s.index for s in trace.steps if s.agent == agent and s.index > 0), None), agent
 
 
 def attribute(trace: Trace, ground_truth: str | None = None, *, threshold: float = 2.0) -> Attribution:
@@ -86,9 +98,9 @@ def attribute(trace: Trace, ground_truth: str | None = None, *, threshold: float
     the step with the most evidence is chosen."""
     signals = find(trace, ground_truth)
     ranked = candidates(trace, signals)
-    shares: Counter[str] = Counter()
+    shares: dict[str, float] = {}
     for c in ranked:
-        shares[c.agent] += c.score
+        shares[c.agent] = shares.get(c.agent, 0.0) + c.score
     total = sum(shares.values())
     agent_shares = {a: v / total for a, v in shares.items()} if total else {}
     if not ranked:

@@ -3,33 +3,43 @@ result, the step that made the call) with a weight and a reason a person can che
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from .trace import Trace
+from .trace import OUTSIDE, Trace
 
 FAILED = re.compile(r"(exitcode:\s*[1-9]\d*|exit code:?\s*[1-9]\d*|traceback \(most recent call last\)|"
-                    r"\b\w*error:|\bexception\b|execution failed|\b(4\d\d|5\d\d) (client|server) error|"
+                    r"\b\w*error:(?!\s*(?:none|null|false|no|0)\b)|\bexception\b(?! (?:of|to|for)\b)|"
+                    r"[\"']error[\"']\s*:(?!\s*(?:null|none|false|0\b|\"\"|''|\{\s*\}|\[\s*\]))|execution failed|\b(4\d\d|5\d\d) (client|server) error|"
                     r"command not found|no such file or directory|timed out|timeout\b|permission denied)", re.I)
-EMPTY = re.compile(r"(code output:\s*(\[\]|\{\}|none|null|nan)?\s*$|^\s*(\[\]|\{\}|none|null)\s*$|no results? found|"
-                   r"not found\.?\s*$|returned no (data|results)|0 results|nothing was found|empty result)", re.I | re.M)
+MEASURE = re.compile(r"\b(?:mean|squared|absolute|standard|relative|percentage|rounding|sampling|estimation|"
+                     r"prediction|average|maximum)[ _-]error:\s*[-+]?[\d.]", re.I)
+EMPTY = re.compile(r"(code output:\s*(\[\]|\{\}|none|null|nan)?\s*\Z|^\s*(\[\]|\{\}|none|null)\s*$|no results? found|"
+                   r"not found\.?\s*$|returned no (data|results)|(?<![\d.,])0 results|nothing was found|empty result)", re.I | re.M)
 ASSUME = re.compile(r"\b(let'?s assume|let us assume|assum(e|ing) (that|we|the)|hypothetical(ly)?|simulat(e|ed|ing) "
                     r"(the|some|a|data|values|results)|placeholder|mock (data|values)|dummy (data|values)|sample data|"
                     r"for (demonstration|illustration) purposes|made[- ]up|fabricat\w+|we('ll| will) (use|proceed with) "
                     r"(an? )?(estimate|approximation)|approximat(e|ion) (value|data)|based on (my|general) knowledge|"
                     r"without (actual|real) (data|access))\b", re.I)
+NEGATED = re.compile(r"(?:\b(?:no|not|never|nor|cannot|without|avoid|avoiding|instead of|rather than)|n['\u2019]t)\s+"
+                     r"(?:(?:use|uses|used|using|rely|on|be|to|any|a|an|the|of|with|make|include|contain|insert|"
+                     r"invent|accept|return|or|mock|dummy|sample)\s+){0,4}$", re.I)
 GIVE_UP = re.compile(r"\b(unable to (access|find|locate|retrieve|verify)|cannot (access|find|locate|retrieve|verify)|"
                      r"can'?t (access|find|locate|retrieve|verify)|could not (access|find|locate|retrieve|verify)|"
                      r"not (accessible|available) (to me|here|in this)|no access to)\b", re.I)
 SUCCESS = re.compile(r"\b(successfully|verified|is correct|confirmed|completed|request satisfied|the answer is|"
                      r"final answer|terminate)\b", re.I)
+NOT_DONE = re.compile(r"(?:\b(?:not|never|cannot|unable to|failed to)|n['\u2019]t)\s+(?:(?:be|been|yet|fully|get|have|even)\s+)"
+                      r"{0,3}(?:successfully(?:\s+\w+)?|(?:verified|completed|confirmed)(?:\s+successfully)?)\b", re.I)
 NO_PROGRESS = re.compile(r'"is_progress_being_made"\s*:\s*\{[^{}]*"answer"\s*:\s*false|'
                          r'"is_in_loop"\s*:\s*\{[^{}]*"answer"\s*:\s*true', re.I | re.S)
 FINAL = re.compile(r"final answer\s*[:\-]?\s*(.+)", re.I | re.S)
-NUMBER = re.compile(r"(?<![\w.\-/:])\d[\d,]*(?:\.\d+)?(?![\w\-/])")
-LOG_LINE = re.compile(r"^\s*(\S+\.py:\d+:|\w*Warning:|Traceback|File \"|\s{2,}\w+ = )", re.M)
-CODE = re.compile(r"```.*?```", re.S)
+NUMBER = re.compile(r"(?<![\w.\-/:])(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?![\w\-/]|\.\d|,\d{3}(?!\d))")
+DIGITS = re.compile(r"\d[\d,]*(?:\.\d+)?")
+LOG_LINE = re.compile(r"^(\s*(\S+\.py:\d+:|\w*Warning:|Traceback|File \")|\s{2,}\w+ = )", re.M)
+CODE = re.compile(r"```.*?(?:```|\Z)", re.S)
 
 
 @dataclass
@@ -46,25 +56,38 @@ def normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w.%$-]+", " ", text).split())
 
 
+def _canonical(raw: str) -> str | None:
+    number = float(raw)
+    if not math.isfinite(number):
+        return None
+    return str(int(number)) if number == int(number) else repr(number)
+
+
+def mentioned(text: str) -> set[str]:
+    """Every value that can be read in a text, also inside dates, lists without spaces and next to units."""
+    found = set()
+    for raw in DIGITS.findall(text):
+        for part in (raw.replace(",", ""), *raw.split(",")):
+            value = _canonical(part) if part else None
+            if value is not None:
+                found.add(value)
+    return found
+
+
 def numbers(text: str) -> set[str]:
     return set(ordered_numbers(text))
 
 
 def ordered_numbers(text: str) -> list[str]:
     """Distinctive numbers in order of appearance, in a canonical form."""
-    out: list[str] = []
+    out: dict[str, None] = {}
     for raw in NUMBER.findall(text):
         value = raw.replace(",", "")
-        try:
-            number = float(value)
-        except ValueError:
-            continue
-        if abs(number) < 10 and "." not in value:
+        canonical = _canonical(value)
+        if canonical is None or (len(canonical) == 1 and "." not in value):
             continue  # small counts and list markers say nothing about where a value came from
-        canonical = str(int(number)) if number == int(number) else repr(number)
-        if canonical not in out:
-            out.append(canonical)
-    return out
+        out.setdefault(canonical)
+    return list(out)
 
 
 def _year(value: str) -> bool:
@@ -74,14 +97,14 @@ def _year(value: str) -> bool:
 def final_answer(trace: Trace) -> tuple[int, str] | None:
     """The step that gives the final answer and the answer text."""
     for step in reversed(trace.steps):
-        if trace.is_tool(step):
+        if not trace.acts(step):
             continue
         match = FINAL.search(step.content)
         if match:
             return step.index, match.group(1).strip()[:500]
     for step in reversed(trace.steps):
         text = re.sub(r"\bTERMINATE\b", "", step.content).strip()
-        if not trace.is_tool(step) and len(text) > 1:
+        if trace.acts(step) and len(text) > 1:
             return step.index, text[-800:]
     return None
 
@@ -105,36 +128,45 @@ def _prose(text: str) -> str:
     return split_observed(text)[0]
 
 
+def _assumption(prose: str) -> str | None:
+    """The words that show an assumption, unless they are part of a refusal to make one."""
+    for match in ASSUME.finditer(prose):
+        if not NEGATED.search(prose[max(0, match.start() - 60):match.start()]):
+            return match.group(0)
+    return None
+
+
 def find(trace: Trace, ground_truth: str | None = None) -> list[Signal]:
     signals: list[Signal] = []
     steps = trace.steps
-    seen_numbers = numbers(trace.question)
+    seen_numbers = mentioned(trace.question)
     last_failure: int | None = None
     for step in steps:
         i = step.index
         text = step.content
         if trace.is_tool(step):
             author = trace.author_of(i)
-            if step.error or FAILED.search(text):
+            if step.error or FAILED.search(MEASURE.sub(" ", text)):
                 signals.append(Signal(author, "execution-failure", 1.0,
                                       f"the call made here failed at step {i}", [i]))
                 last_failure = i
-            elif EMPTY.search(text[-300:]):
+            elif EMPTY.search(text[-300:]) or (not text.strip() and step.meta.get("recorded", True)):
                 signals.append(Signal(author, "empty-result", 1.0,
                                       f"the call made here returned nothing useful at step {i}", [i]))
                 last_failure = i
             else:
                 last_failure = None
-            seen_numbers |= numbers(text)
+            seen_numbers |= mentioned(text)
             continue
-        if step.agent in ("human", "user"):
-            seen_numbers |= numbers(text)
+        if step.agent in OUTSIDE:
+            seen_numbers |= mentioned(text)
             continue
-        prose = _prose(text)
-        if ASSUME.search(prose):
-            match = ASSUME.search(prose)
-            signals.append(Signal(i, "assumption", 3.0, f"proceeds on an assumption ({match.group(0)!r})"
-                                  if match else "proceeds on an assumption"))
+        if step.error:
+            signals.append(Signal(i, "execution-failure", 1.0, "this step ended with an error", [i]))
+        prose = "" if step.kind == "tool_call" else _prose(text)  # arguments, like code, are not statements
+        assumed = _assumption(prose)
+        if assumed:
+            signals.append(Signal(i, "assumption", 3.0, f"proceeds on an assumption ({assumed!r})"))
         elif GIVE_UP.search(prose):
             signals.append(Signal(i, "cannot-access", 1.0, "reports that it cannot get the information"))
         new = [n for n in ordered_numbers(prose) if n not in seen_numbers and not _year(n)]
@@ -142,8 +174,8 @@ def find(trace: Trace, ground_truth: str | None = None) -> list[Signal]:
             shown = ", ".join(new[:4])
             signals.append(Signal(i, "unsupported-values", 2.0,
                                   f"states values no earlier step or tool produced ({shown})"))
-        seen_numbers |= numbers(text)
-        if last_failure is not None and SUCCESS.search(prose) and not re.search(r"```", text):
+        seen_numbers |= mentioned(text)
+        if last_failure is not None and SUCCESS.search(NOT_DONE.sub(" ", prose)) and not re.search(r"```", text):
             signals.append(Signal(i, "ignored-failure", 1.5,
                                   f"treats the work as done right after the failure at step {last_failure}",
                                   [last_failure]))
@@ -166,7 +198,7 @@ def _first_contributions(trace: Trace) -> list[Signal]:
     out = []
     seen = set()
     for step in trace.steps[1:]:
-        if trace.is_tool(step) or step.agent in ("human", "user") or step.agent in seen:
+        if not trace.acts(step) or step.agent in seen:
             continue
         seen.add(step.agent)
         out.append(Signal(step.index, "first-contribution", 0.5, f"first contribution of {step.agent}"))
@@ -177,9 +209,10 @@ def _repetition(trace: Trace) -> list[Signal]:
     out = []
     seen: dict[tuple[str, str], list[int]] = {}
     for step in trace.steps:
-        if trace.is_tool(step) or len(step.content) < 20:
+        if not trace.acts(step) or len(step.content) < 20:
             continue
-        key = (step.agent, normalize(step.content)[:200])
+        content = normalize(step.content)
+        key = (step.agent, content if step.kind == "tool_call" else content[:200])
         seen.setdefault(key, []).append(step.index)
     for (agent, _), indexes in seen.items():
         if len(indexes) >= 3:
@@ -188,36 +221,42 @@ def _repetition(trace: Trace) -> list[Signal]:
     return out
 
 
+def _holds(text: str, value: str) -> bool:
+    """Whether normalized text contains the value as a whole, not as a part of a longer word or number."""
+    return re.search(rf"(?<![\w-])(?<!\d\.){re.escape(value)}(?!\w|\.\d)", text) is not None
+
+
 def _lineage(trace: Trace, ground_truth: str) -> list[Signal]:
     """With the expected answer: where the wrong final value first appeared, and where a correct value was lost."""
     out: list[Signal] = []
     answer = final_answer(trace)
-    truth = normalize(ground_truth)
+    truth = normalize(ground_truth).strip(" .")
     truth_numbers = numbers(ground_truth)
     if not answer or not truth:
         return out
     final_index, final_text = answer
     final_norm = normalize(final_text)
-    if truth in final_norm or (truth_numbers and truth_numbers <= numbers(final_text)):
+    if _holds(final_norm, truth) or (truth_numbers and truth_numbers <= mentioned(final_text)):
         return out  # the final answer contains the expected one; nothing to trace
-    given = numbers(trace.question) | (numbers(trace.steps[0].content) if trace.steps else set())
+    given = mentioned(trace.question) | mentioned(trace.steps[0].content)
     wrong = numbers(final_text) - truth_numbers - given
     if wrong:
         for step in trace.steps[:final_index + 1]:
-            if numbers(step.content) & wrong and step.agent not in ("human", "user"):
+            here = numbers(step.content) & wrong
+            if here and step.agent not in OUTSIDE:
                 author = trace.author_of(step.index)
-                shown = next(n for n in ordered_numbers(final_text) if n in wrong)
+                shown = next(n for n in ordered_numbers(final_text) if n in here)
                 out.append(Signal(author, "wrong-value-origin", 1.0,
                                   f"the wrong final value {shown} first appears at step {step.index}",
                                   [step.index, final_index]))
                 break
     for step in trace.steps[:final_index]:
-        if step.agent in ("human", "user"):
+        if step.agent in OUTSIDE:
             continue
         content = normalize(step.content)
-        if (len(truth) >= 3 and truth in content) or (truth_numbers and truth_numbers <= numbers(step.content)):
+        if (len(truth) >= 3 and _holds(content, truth)) or (truth_numbers and truth_numbers <= numbers(step.content)):
             later = next((s.index for s in trace.steps[step.index + 1:final_index + 1]
-                          if not trace.is_tool(s) and s.agent not in ("human", "user")), None)
+                          if trace.acts(s)), None)
             if later is not None:
                 out.append(Signal(later, "correct-value-lost", 0.8,
                                   f"the expected answer was available at step {step.index} but not used",
