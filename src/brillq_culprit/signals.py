@@ -40,6 +40,7 @@ NO_PROGRESS = re.compile(r'"is_progress_being_made"\s*:\s*\{[^{}]*"answer"\s*:\s
                          r'"is_in_loop"\s*:\s*\{[^{}]*"answer"\s*:\s*true', re.I | re.S)
 FINAL = re.compile(r"final answer\s*[:\-]?\s*(.+)", re.I | re.S)
 NUMBER = re.compile(r"(?<![\w.\-/:])(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?![\w\-/]|\.\d|,\d{3}(?!\d))")
+LIST_NUMBER = re.compile(r"^[ \t]*(?:[-*#>_]+[ \t]*)?(\d{1,3})[.)](?=[ \t]+\S)", re.M)
 DIGITS = re.compile(r"\d[\d,]*(?:\.\d+)?")
 LOG_LINE = re.compile(r"^(\s*(\S+\.py:\d+:|\w*Warning:|Traceback|File \")|\s{2,}\w+ = )", re.M)
 CODE = re.compile(r"```.*?(?:```|\Z)", re.S)
@@ -81,14 +82,20 @@ def numbers(text: str) -> set[str]:
     return set(ordered_numbers(text))
 
 
+def _without_list_numbers(text: str) -> str:
+    """The text without the numbers that only count the items of a list ("10. Rooster")."""
+    listed = {int(n) for n in LIST_NUMBER.findall(text)}
+    return LIST_NUMBER.sub(lambda m: " " if int(m.group(1)) - 1 in listed else m.group(0), text)
+
+
 def ordered_numbers(text: str) -> list[str]:
     """Distinctive numbers in order of appearance, in a canonical form."""
     out: dict[str, None] = {}
-    for raw in NUMBER.findall(text):
+    for raw in NUMBER.findall(_without_list_numbers(text)):
         value = raw.replace(",", "")
         canonical = _canonical(value)
         if canonical is None or (len(canonical) == 1 and "." not in value):
-            continue  # small counts and list markers say nothing about where a value came from
+            continue  # small counts say nothing about where a value came from
         out.setdefault(canonical)
     return list(out)
 

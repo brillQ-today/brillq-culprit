@@ -315,6 +315,16 @@ def test_numbers():
     assert numbers("9" * 400) == set()
 
 
+def test_the_numbers_of_a_list_are_not_values():
+    animals = ["Rat", "Ox", "Tiger", "Rabbit", "Dragon", "Snake", "Horse", "Goat", "Monkey", "Rooster", "Dog", "Pig"]
+    listed = "\n".join(f"{i}. {name}" for i, name in enumerate(animals, 1))
+    assert kinds(chat(("user", "go"), ("Planner", listed))) == set()
+    signal = next(s for s in find(chat(("user", "go"), ("Planner", listed + "\n13. Cat: 128 points\n14. Owl: 245 points")))
+                  if s.kind == "unsupported-values")
+    assert signal.reason == "states values no earlier step or tool produced (128, 245)"
+    assert numbers("The answer is\n17. This is certain.") == {"17"}
+
+
 def test_arguments_and_code_are_not_claims():
     trace = from_messages([
         {"role": "user", "content": "go"},
