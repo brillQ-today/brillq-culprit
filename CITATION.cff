@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as follows.
+type: software
+title: "brillQ Culprit: finds the step that broke a failed run of AI agents"
+abstract: "Find which agent and which step made a multi-agent task fail: evidence from errors, assumptions, unsupported values and answer lineage, LLM judge protocols, and an evaluation harness for the Who&When benchmark."
+authors:
+  - name: brillQ sp. z o.o.
+    website: https://brillq.today
+version: 0.1.0
+license: Apache-2.0
+url: https://brillq.today
+repository-code: https://github.com/brillQ824/brillq-culprit
+keywords:
+  - multi-agent
+  - failure attribution
+  - agents
+  - debugging
+  - llm
+  - evaluation
+  - who and when
+  - traces
