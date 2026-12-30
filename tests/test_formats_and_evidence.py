@@ -253,6 +253,16 @@ def test_failed_and_empty_output(output, kind):
     assert kinds(chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", output))) == {(1, kind)}
 
 
+@pytest.mark.parametrize("output,empty", [
+    ("exitcode: 0 (execution succeeded)\nCode output: \nThe American alligator lives in Louisiana.\nNone", False),
+    ("Checking 374 Kitchen: open until 22:00\n[]", False), ("Code output: \n5.3\nnan", False),
+    ("exitcode: 0 (execution succeeded)\nCode output: \nNone\nNone", True), ("Code output: \nMatches:\n[]", True),
+    ("Code output: The longest word found is: \n", True), ("None", True), ("exitcode: 0 (execution succeeded)", False)])
+def test_a_result_is_empty_only_when_nothing_was_printed(output, empty):
+    found = kinds(chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", output)))
+    assert found == ({(1, "empty-result")} if empty else set())
+
+
 @pytest.mark.parametrize("said", [
     "Do not use placeholder values.", "Never use any mock data.", "No sample data was used.",
     "I will not assume that the table is complete."])

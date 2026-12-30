@@ -16,8 +16,11 @@ FAILED = re.compile(r"(exitcode:\s*[1-9]\d*|exit code:?\s*[1-9]\d*|traceback \(m
                     r"command not found|no such file or directory|timed out|timeout\b|permission denied)", re.I)
 MEASURE = re.compile(r"\b(?:mean|squared|absolute|standard|relative|percentage|rounding|sampling|estimation|"
                      r"prediction|average|maximum)[ _-]error:\s*[-+]?[\d.]", re.I)
-EMPTY = re.compile(r"(code output:\s*(\[\]|\{\}|none|null|nan)?\s*\Z|^\s*(\[\]|\{\}|none|null)\s*$|no results? found|"
-                   r"not found\.?\s*$|returned no (data|results)|(?<![\d.,])0 results|nothing was found|empty result)", re.I | re.M)
+EMPTY = re.compile(r"(no results? found|not found\.?\s*$|returned no (data|results)|(?<![\d.,])0 results|"
+                   r"nothing was found|empty result)", re.I | re.M)
+EMPTY_VALUE = re.compile(r"\[\]|\{\}|none|null|nan", re.I)
+OUTPUT_LABEL = re.compile(r"\bcode output:", re.I)
+FRAME = re.compile(r"exit ?code:?\s*0\b.*|.*:", re.I)  # a status line or a label, not output
 ASSUME = re.compile(r"\b(let'?s assume|let us assume|assum(e|ing) (that|we|the)|hypothetical(ly)?|simulat(e|ed|ing) "
                     r"(the|some|a|data|values|results)|placeholder|mock (data|values)|dummy (data|values)|sample data|"
                     r"for (demonstration|illustration) purposes|made[- ]up|fabricat\w+|we('ll| will) (use|proceed with) "
@@ -136,6 +139,15 @@ def _assumption(prose: str) -> str | None:
     return None
 
 
+def _empty(text: str) -> bool:
+    """Whether a call says that it found nothing, or shows no output but empty values such as ``None`` and ``[]``."""
+    if EMPTY.search(text[-300:]):
+        return True
+    output, labels = OUTPUT_LABEL.subn("\n", text)
+    lines = [line for line in map(str.strip, output.splitlines()) if line and not FRAME.fullmatch(line)]
+    return all(EMPTY_VALUE.fullmatch(line) for line in lines) and bool(lines or labels)
+
+
 def find(trace: Trace, ground_truth: str | None = None) -> list[Signal]:
     signals: list[Signal] = []
     steps = trace.steps
@@ -150,7 +162,7 @@ def find(trace: Trace, ground_truth: str | None = None) -> list[Signal]:
                 signals.append(Signal(author, "execution-failure", 1.0,
                                       f"the call made here failed at step {i}", [i]))
                 last_failure = i
-            elif EMPTY.search(text[-300:]) or (not text.strip() and step.meta.get("recorded", True)):
+            elif _empty(text) or (not text.strip() and step.meta.get("recorded", True)):
                 signals.append(Signal(author, "empty-result", 1.0,
                                       f"the call made here returned nothing useful at step {i}", [i]))
                 last_failure = i
