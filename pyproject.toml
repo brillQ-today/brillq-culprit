@@ -8,8 +8,8 @@ version = "0.1.0"
 description = "Find which agent and which step made a multi-agent task fail: evidence from errors, assumptions, unsupported values and answer lineage, LLM judge protocols, and an evaluation harness for the Who&When benchmark."
 readme = "README.md"
 requires-python = ">=3.10"
-license = "Apache-2.0"
-license-files = ["LICENSE"]
+license = "Apache-2.0 AND OFL-1.1"
+license-files = ["LICENSE", "src/brillq_culprit/assets/OFL.txt"]
 authors = [{ name = "brillQ sp. z o.o.", email = "hello@brillq.today" }]
 keywords = ["multi-agent", "failure attribution", "agents", "debugging", "llm", "evaluation", "who and when", "traces"]
 classifiers = [
@@ -41,7 +41,7 @@ brillq-culprit = "brillq_culprit.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-brillq_culprit = ["py.typed"]
+brillq_culprit = ["py.typed", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,7 +5,18 @@ from __future__ import annotations
 import json
 
 from . import __version__
-from ._console import command, heading, paint, sample_files, say, title, try_it, verdict, welcome
+from ._console import (
+    command,
+    heading,
+    paint,
+    sample_files,
+    save_report,
+    say,
+    title,
+    try_it,
+    verdict,
+    welcome,
+)
 from .attribute import attribute
 from .trace import from_data
 
@@ -68,7 +79,7 @@ def intro() -> int:
     return welcome(NAME, __version__, TAGLINE, COMMANDS)
 
 
-def run() -> int:
+def run(report: str | None = None) -> int:
     from .cli import _main
 
     title(NAME, TAGLINE, "demo")
@@ -83,10 +94,15 @@ def run() -> int:
     with sample_files({"run.json": json.dumps(RUN)}):
         command("brillq-culprit analyze run.json")
         code = _main(["analyze", "run.json"])
-    result = attribute(from_data(RUN))
+    trace = from_data(RUN)
+    result = attribute(trace)
     verdict(f"Step {result.step}, {result.agent}: the search failed and the agent went on with assumed numbers.")
     say("The analyst computed correctly on them and the checker verified the arithmetic. Making the")
     say("checker stricter would change nothing. No model was called for this analysis.")
+    if report:
+        from . import visual
+
+        save_report(report, visual.draw(result, trace), visual.report(result, trace))
     try_it("brillq-culprit analyze your-run.json", "brillq-culprit analyze trace.json --judge mypackage.judges:judge",
            lead="Point it at a failed run of your own (chat logs, message lists, OTLP traces):")
     return code

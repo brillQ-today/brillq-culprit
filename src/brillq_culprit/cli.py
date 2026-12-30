@@ -9,7 +9,7 @@ import os
 import sys
 
 from . import __version__
-from ._console import echo, run_cli
+from ._console import echo, report_option, run_cli, save_report
 from .attribute import Attribution, attribute, printable, where
 from .judge import PROTOCOLS, Judge
 from .trace import Trace, load
@@ -62,6 +62,10 @@ def _analyze(args: argparse.Namespace) -> int:
         result = PROTOCOLS[args.protocol](trace, judge, args.expected)
     else:
         result = attribute(trace, args.expected)
+    if args.report:
+        from . import visual
+
+        save_report(args.report, visual.draw(result, trace), visual.report(result, trace))
     if args.json:
         echo(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
     elif args.markdown:
@@ -111,7 +115,7 @@ def _main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"brillq-culprit {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("demo", help="a short tour on built-in sample data, no setup needed")
+    report_option(sub.add_parser("demo", help="a short tour on built-in sample data, no setup needed"))
 
     p = sub.add_parser("analyze", help="attribute the failure in one trace")
     p.add_argument("trace", help="messages JSON, {\"history\": [...]}, OTLP JSON or JSON lines")
@@ -124,6 +128,8 @@ def _main(argv: list[str] | None = None) -> int:
     fmt = p.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true")
     fmt.add_argument("--markdown", action="store_true")
+
+    report_option(p)
 
     p = sub.add_parser("bench", help="measure a method on the Who&When benchmark")
     p.add_argument("folder", help="the Who&When folder of github.com/mingyin1/Agents_Failure_Attribution")
