@@ -177,7 +177,8 @@ def find(trace: Trace, ground_truth: str | None = None) -> list[Signal]:
         seen_numbers |= mentioned(text)
         if last_failure is not None and SUCCESS.search(NOT_DONE.sub(" ", prose)) and not re.search(r"```", text):
             signals.append(Signal(i, "ignored-failure", 1.5,
-                                  f"treats the work as done right after the failure at step {last_failure}",
+                                  f"treats the work as done although the last tool result, at step {last_failure}, "
+                                  "was an error or empty",
                                   [last_failure]))
         if NO_PROGRESS.search(text):
             previous = next((j for j in range(i - 1, -1, -1) if steps[j].agent != step.agent

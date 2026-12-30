@@ -273,6 +273,14 @@ def test_saying_that_the_task_is_not_done_does_not_ignore_a_failure():
         assert after(text) == {(1, "execution-failure")}
 
 
+def test_an_ignored_failure_names_the_last_tool_result_however_far_back_it_is():
+    trace = chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", "Error: x"), ("Coder", "Let me think."),
+                 ("Planner", "We should look at this again."), ("Checker", "The task is completed."))
+    signal = next(s for s in find(trace) if s.kind == "ignored-failure")
+    assert (signal.step, signal.evidence) == (5, [2])
+    assert signal.reason == "treats the work as done although the last tool result, at step 2, was an error or empty"
+
+
 @pytest.mark.parametrize("shown,said", [
     ("[38,31,35,47]", "The values are 38, 31, 35 and 47."), ("12.5mm and 17.25kg", "It is 12.5 mm and 17.25 kg."),
     ("2023-05-17/2023-06-24", "From 17 May to 24 June."), ("1,234,567 and 89,012", "So 1234567 and 89012.")])
