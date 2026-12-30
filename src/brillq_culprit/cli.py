@@ -45,7 +45,7 @@ def _markdown(result: Attribution, trace: Trace) -> str:
     lines = ["## Failure attribution", ""]
     if result.step is None:
         return "\n".join([*lines, "No responsible step found.", ""])
-    lines += [f"- Decisive step: **{result.step}** ({result.agent}){where(trace, result.step)}", f"- Why: {result.reason}",
+    lines += [f"- {result.label}: **{result.step}** ({result.agent}){where(trace, result.step)}", f"- Why: {result.reason}",
               f"- Method: {result.method}", ""]
     if result.candidates:
         lines += ["| Step | Agent | Score | Evidence |", "|---|---|---|---|"]

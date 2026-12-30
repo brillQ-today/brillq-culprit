@@ -20,7 +20,8 @@ def draw(result: Attribution, trace: Trace) -> Stage:
         verdict, marked, under = "No responsible step found.", "", result.reason
     else:
         marked = f"Step {decisive}, {fit(result.agent or '', 420, 38)}"
-        verdict = f"{marked}: this is where the run was lost."
+        verdict = f"{marked}: " + ("only a guess, nothing in the log shows a mistake." if result.method == "fallback"
+                                   else "this is where the run was lost.")
         under = result.reason
     lanes = list(dict.fromkeys(s.agent for s in steps))
     if len(lanes) > 7:
@@ -104,7 +105,7 @@ def draw(result: Attribution, trace: Trace) -> Stage:
 
 def report(result: Attribution, trace: Trace) -> str:
     """The HTML report: the picture, the ranked candidates with their evidence and the whole run."""
-    facts: list[tuple[str, object]] = [("Decisive step", "none" if result.step is None else result.step),
+    facts: list[tuple[str, object]] = [(result.label, "none" if result.step is None else result.step),
                                        ("Agent", result.agent or "none"), ("Steps in the run", len(trace)),
                                        ("Agents", len(trace.agents())), ("Method", result.method)]
     ranked = []

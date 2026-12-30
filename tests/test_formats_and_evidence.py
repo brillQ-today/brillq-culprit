@@ -23,6 +23,7 @@ from brillq_culprit import (
 from brillq_culprit.cli import main
 from brillq_culprit.signals import numbers
 from brillq_culprit.trace import Trace
+from brillq_culprit.visual import draw
 from brillq_culprit.whowhen import BASELINES, agent_match, evaluate
 from brillq_culprit.whowhen import load as load_cases
 
@@ -271,6 +272,17 @@ def test_saying_that_the_task_is_not_done_does_not_ignore_a_failure():
     assert (3, "ignored-failure") in after("The task is completed.")
     for text in ("The task could not be completed.", "The result is not verified.", "It wasn't completed successfully."):
         assert after(text) == {(1, "execution-failure")}
+
+
+def test_without_evidence_the_step_is_called_a_guess():
+    trace = chat(("user", "Book a table"), ("Planner", "I will ask the caller."), ("Caller", "The table is booked."))
+    result = attribute(trace)
+    assert (result.step, result.agent, result.method) == (1, "Planner", "fallback")
+    assert result.reason == "no evidence of failure in the trace; first contribution of Planner"
+    assert result.to_text(trace).startswith("Best guess: 1 (Planner)") and "Share of evidence" not in result.to_text(trace)
+    assert "only a guess" in draw(result, trace).svg("light") and "was lost" not in draw(result, trace).svg("light")
+    failed = chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", "Error: x"))
+    assert attribute(failed).to_text(failed).startswith("Decisive step: 1 (Coder)")
 
 
 def test_an_ignored_failure_names_the_last_tool_result_however_far_back_it_is():

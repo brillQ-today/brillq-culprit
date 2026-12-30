@@ -47,6 +47,11 @@ class Attribution:
     candidates: list[Candidate] = field(default_factory=list)
     agent_shares: dict[str, float] = field(default_factory=dict)
 
+    @property
+    def label(self) -> str:
+        """"Best guess" when nothing in the log shows a mistake, else "Decisive step"."""
+        return "Best guess" if self.method == "fallback" else "Decisive step"
+
     def to_dict(self) -> dict[str, Any]:
         return {"agent": self.agent, "step": self.step, "reason": self.reason, "method": self.method,
                 "agent_shares": {k: round(v, 3) for k, v in self.agent_shares.items()},
@@ -55,7 +60,7 @@ class Attribution:
     def to_text(self, trace: Trace | None = None, limit: int = 5) -> str:
         if self.step is None:
             return "No responsible step found."
-        lines = [f"Decisive step: {self.step} ({self.agent})"]
+        lines = [f"{self.label}: {self.step} ({self.agent})"]
         lines += textwrap.wrap(f"Why: {self.reason}", 92, subsequent_indent="     ")
         if trace is not None and 0 <= self.step < len(trace):
             excerpt = " ".join(printable(trace.steps[self.step].content).split())[:240]
@@ -110,4 +115,6 @@ def attribute(trace: Trace, ground_truth: str | None = None, *, threshold: float
     strong = [c for c in ranked if c.score >= threshold]
     chosen = min(strong, key=lambda c: c.step) if strong else ranked[0]
     reason = "; ".join(s.reason for s in chosen.signals)
+    if all(s.kind == "first-contribution" for s in signals):  # a prior, not evidence
+        return Attribution(chosen.agent, chosen.step, f"no evidence of failure in the trace; {reason}", "fallback", ranked)
     return Attribution(chosen.agent, chosen.step, reason, "signals", ranked, agent_shares)
