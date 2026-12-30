@@ -5,15 +5,14 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
-from collections.abc import Callable
-from typing import Any
 
 from . import __version__
 from ._console import echo, run_cli
-from .attribute import Attribution, attribute
-from .judge import PROTOCOLS
-from .trace import load
+from .attribute import Attribution, attribute, printable, where
+from .judge import PROTOCOLS, Judge
+from .trace import Trace, load
 from .whowhen import BASELINES, Case, evaluate, random_baseline
 from .whowhen import load as load_cases
 
@@ -27,27 +26,33 @@ examples:
 """
 
 
-def _judge(spec: str | None) -> Callable[[str], str] | None:
+def _judge(spec: str | None) -> Judge | None:
     if not spec:
         return None
     module, _, name = spec.partition(":")
     if not name:
-        raise SystemExit("--judge must be module:function")
-    return getattr(importlib.import_module(module), name)
+        raise ValueError("--judge must be module:function")
+    if not {"", os.getcwd()} & set(sys.path):
+        sys.path.insert(0, os.getcwd())  # an installed command does not look for modules in the current folder
+    function = getattr(importlib.import_module(module), name, None)
+    if not callable(function):
+        raise ValueError(f"--judge: there is no function {name} in {module}")
+    judge: Judge = function
+    return judge
 
 
-def _markdown(result: Attribution, trace: Any) -> str:
+def _markdown(result: Attribution, trace: Trace) -> str:
     lines = ["## Failure attribution", ""]
     if result.step is None:
         return "\n".join([*lines, "No responsible step found.", ""])
-    lines += [f"- Decisive step: **{result.step}** ({result.agent})", f"- Why: {result.reason}",
+    lines += [f"- Decisive step: **{result.step}** ({result.agent}){where(trace, result.step)}", f"- Why: {result.reason}",
               f"- Method: {result.method}", ""]
     if result.candidates:
         lines += ["| Step | Agent | Score | Evidence |", "|---|---|---|---|"]
         for c in result.candidates[:8]:
-            reasons = "; ".join(s.reason for s in c.signals).replace("|", "\\|")
-            lines.append(f"| {c.step} | {c.agent} | {c.score:.1f} | {reasons} |")
-    return "\n".join(lines) + "\n"
+            agent, reasons = (text.replace("|", "\\|") for text in (c.agent, "; ".join(s.reason for s in c.signals)))
+            lines.append(f"| {c.step} | {agent} | {c.score:.1f} | {reasons} |")
+    return printable("\n".join(lines)) + "\n"
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -81,7 +86,7 @@ def _bench(args: argparse.Namespace) -> int:
         return attribute(case.trace, truth)
 
     if args.method in PROTOCOLS and judge is None:
-        raise SystemExit(f"--method {args.method} needs --judge module:function")
+        raise ValueError(f"--method {args.method} needs --judge module:function")
     report = {}
     for subset in ("Algorithm-Generated", "Hand-Crafted"):
         sub = [c for c in cases if c.subset == subset]
@@ -92,6 +97,8 @@ def _bench(args: argparse.Namespace) -> int:
         report[subset] = {"cases": result["cases"], "agent_accuracy": round(result["agent_accuracy"], 4),
                           "step_accuracy": round(result["step_accuracy"], 4),
                           "random_agent": round(base["agent_accuracy"], 4), "random_step": round(base["step_accuracy"], 4)}
+        if args.json:
+            continue
         echo(f"{subset:20} n={result['cases']:3}  agent {result['agent_accuracy']:.1%}  step {result['step_accuracy']:.1%}"
               f"  (random: agent {base['agent_accuracy']:.1%}, step {base['step_accuracy']:.1%})")
     if args.json:

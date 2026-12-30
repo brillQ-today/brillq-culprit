@@ -43,14 +43,16 @@ def load(folder: str | Path, subsets: tuple[str, ...] = SUBSETS) -> list[Case]:
             trace = from_messages(data["history"], question=str(data.get("question", "")))
             cases.append(Case(f"{subset}/{path.stem}", subset, trace, str(data.get("ground_truth", "")),
                               str(data["mistake_agent"]), int(data["mistake_step"]), str(data.get("mistake_reason", ""))))
+    if not cases:
+        raise ValueError(f"no cases in {folder}: expected the folders {' and '.join(subsets)} with JSON files")
     return cases
 
 
 def agent_match(predicted: str | None, expected: str) -> bool:
     if not predicted:
         return False
-    a = re.sub(r"[^a-z0-9]", "", predicted.lower())
-    b = re.sub(r"[^a-z0-9]", "", expected.lower())
+    a = re.sub(r"[\W_]", "", predicted.casefold())
+    b = re.sub(r"[\W_]", "", expected.casefold())
     return a == b
 
 
@@ -86,7 +88,7 @@ def _at(trace: Trace, step: int | None, name: str) -> Attribution:
 def first_acting_step(case: Case) -> Attribution:
     """Baseline: the first step after the opening one taken by an acting agent."""
     t = case.trace
-    step = next((s.index for s in t.steps[1:] if not t.is_tool(s) and s.agent not in ("human", "user")), None)
+    step = next((s.index for s in t.steps[1:] if t.acts(s)), None)
     return _at(t, step, "first-acting-step")
 
 
@@ -95,7 +97,7 @@ def second_agent_first_step(case: Case) -> Attribution:
     t = case.trace
     seen: list[str] = []
     for s in t.steps:
-        if t.is_tool(s) or s.agent in ("human", "user"):
+        if not t.acts(s):
             continue
         if s.agent not in seen:
             seen.append(s.agent)
