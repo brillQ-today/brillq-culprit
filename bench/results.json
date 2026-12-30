@@ -3,10 +3,10 @@
   "results": {
     "Algorithm-Generated with ground truth": {
       "cases": 65,
-      "agent_accuracy": 0.6308,
+      "agent_accuracy": 0.6154,
       "agent_ci95": [
-        0.5092,
-        0.7377
+        0.4938,
+        0.7241
       ],
       "step_accuracy": 0.4308,
       "step_ci95": [
@@ -35,33 +35,33 @@
     },
     "Hand-Crafted with ground truth": {
       "cases": 25,
-      "agent_accuracy": 0.52,
+      "agent_accuracy": 0.56,
       "agent_ci95": [
-        0.335,
-        0.6997
+        0.3707,
+        0.7333
       ],
-      "step_accuracy": 0.08,
+      "step_accuracy": 0.12,
       "step_ci95": [
-        0.0222,
-        0.2497
+        0.0417,
+        0.2996
       ],
-      "step_accuracy_within_1": 0.12,
+      "step_accuracy_within_1": 0.16,
       "random_agent": 0.41,
       "random_step": 0.0321
     },
     "Hand-Crafted without ground truth": {
       "cases": 25,
-      "agent_accuracy": 0.44,
+      "agent_accuracy": 0.48,
       "agent_ci95": [
-        0.2667,
-        0.6293
+        0.3003,
+        0.665
       ],
-      "step_accuracy": 0.08,
+      "step_accuracy": 0.12,
       "step_ci95": [
-        0.0222,
-        0.2497
+        0.0417,
+        0.2996
       ],
-      "step_accuracy_within_1": 0.12,
+      "step_accuracy_within_1": 0.16,
       "random_agent": 0.41,
       "random_step": 0.0321
     }

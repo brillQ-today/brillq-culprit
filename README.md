@@ -74,7 +74,7 @@ brillq-culprit demo --report demo.html
 
 | | Reading the log | Asking a model about the whole log | brillQ Culprit |
 |---|:---:|:---:|:---:|
-| Finds the first mistake, not the last visible one | with patience | sometimes | ✅ |
+| Looks for the first mistake, not the last visible one | with patience | sometimes | ✅, [measured](#-on-the-whowhen-benchmark) |
 | Every verdict points at its evidence | — | — | ✅ |
 | Same answer every time | — | — | ✅ |
 | Cost per run | your time | tokens for the whole log | none |
@@ -155,23 +155,23 @@ result = shortlist(trace, judge)              # one model call, two when it reje
 
 ## 📊 On the Who&When benchmark
 
-[Who&When](https://github.com/mingyin1/Agents_Failure_Attribution) (Zhang et al., ICML 2025) holds failed runs of multi-agent systems with the responsible agent and the decisive step marked by people: 126 runs of automatically built agent teams (algorithm-generated) and 58 runs of the Magentic-One system (hand-crafted). The cases are split in half by a hash of their id. The evidence rules and their weights were designed on one half; the table shows the other half, measured once with the rules frozen. No model was called.
+[Who&When](https://github.com/mingyin1/Agents_Failure_Attribution) (Zhang et al., ICML 2025) holds failed runs of multi-agent systems with the responsible agent and the decisive step marked by people: 126 runs of automatically built agent teams (algorithm-generated) and 58 runs of the Magentic-One system (hand-crafted). The cases are split in half by a hash of their id. The evidence rules and their weights were designed on one half; the table shows the other half, which was not used to tune them. No model was called.
 
 | Method | Algorithm-generated, 65 runs: agent / step | Hand-crafted, 25 runs: agent / step |
 |---|---|---|
-| brillQ Culprit, evidence only, with the correct answer | 63.1% / 43.1% | 52.0% / 8.0% |
-| brillQ Culprit, evidence only, without the correct answer | 60.0% / 41.5% | 44.0% / 8.0% |
+| brillQ Culprit, evidence only, with the correct answer | 61.5% / 43.1% | 56.0% / 12.0% |
+| brillQ Culprit, evidence only, without the correct answer | 60.0% / 41.5% | 48.0% / 12.0% |
 | Random guess among acting agents and steps | 40.8% / 12.1% | 41.0% / 3.2% |
 | First step after the opening one | 50.8% / 24.6% | 28.0% / 0.0% |
 | First step of the second agent to speak | 40.0% / 24.6% | 64.0% / 16.0% |
 
-On all 184 runs the evidence-only method scores 60.3% / 40.5% (algorithm-generated) and 53.4% / 10.3% (hand-crafted) with the correct answer. For reference, the Who&When paper reports for GPT-4o judges on the whole benchmark at most 54.3% agent and 25.5% step accuracy on the algorithm-generated runs, and at most 55.2% and 8.8% on the hand-crafted ones (its Table 1).
+On all 184 runs the evidence-only method scores 59.5% / 40.5% (algorithm-generated) and 55.2% / 12.1% (hand-crafted) with the correct answer. For reference, the Who&When paper reports for GPT-4o judges on the whole benchmark at most 54.3% agent and 25.5% step accuracy on the algorithm-generated runs, and at most 55.2% and 8.8% on the hand-crafted ones (its Table 1).
 
 What this shows, and what it does not:
 
 - On the algorithm-generated runs, where mistakes leave traces such as invented data and failed code, the evidence alone finds the decisive step more than three times as often as a random guess, and clearly more often than either positional rule.
 - On the hand-crafted runs, the mistakes are judgement calls (clicking the wrong result, trusting a search snippet) that leave no trace a rule can read. There the evidence barely beats chance, and the simple rule "first step of the second agent" does better. Use a model judge for runs like these.
-- The samples are small: 25 hand-crafted runs give a 95% confidence interval of 2% to 25% for step accuracy. The paper's numbers cover all runs and count agents differently for its random baseline, so the comparison is indicative.
+- The samples are small: 25 hand-crafted runs give a 95% confidence interval of 4% to 30% for step accuracy. The paper's numbers cover all runs and count agents differently for its random baseline, so the comparison is indicative.
 
 Reproduce with `python bench/run_bench.py path/to/Who&When` (results in `bench/results.json`) or measure your own judge with `brillq-culprit bench path/to/Who&When --method shortlist --judge mypackage.judges:judge`.
 
