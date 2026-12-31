@@ -4,11 +4,14 @@ type: software
 title: "brillQ Culprit: finds the step that broke a failed run of AI agents"
 abstract: "Find which agent and which step made a multi-agent task fail: evidence from errors, assumptions, unsupported values and answer lineage, LLM judge protocols, and an evaluation harness for the Who&When benchmark."
 authors:
+  - family-names: Brill
+    given-names: Ava Bernadeta
+    orcid: https://orcid.org/0009-0006-8869-0967
   - name: brillQ sp. z o.o.
     website: https://brillq.today
 version: 0.1.0
 license: Apache-2.0
-url: https://brillq.today
+url: https://github.com/brillQ-today/brillq-culprit
 repository-code: https://github.com/brillQ-today/brillq-culprit
 keywords:
   - multi-agent
