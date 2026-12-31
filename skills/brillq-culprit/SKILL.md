@@ -10,13 +10,14 @@ compatibility: Requires Python 3.10+ and the brillq-culprit package (pip install
 ## Steps
 
 1. Get the run's log: a list of messages with agent names, OpenAI or Anthropic messages, an OTLP JSON export, or JSON lines.
-2. Run `brillq-culprit analyze <log> --markdown`, adding `--expected "<correct answer>"` when it is known and `--tool-agent <name>` for agents that only execute code or tools.
-3. Read the decisive step and its evidence, then open the log at that step and check it yourself:
+2. Run `brillq-culprit analyze <log> --markdown`, adding `--expected "<correct answer>"` when it is known, `--expected-calls <file.json>` when it is known which tool calls solve the task (a list like `[{"name": "cancel_order", "arguments": {"order_id": "W1"}}]`), `--tool-agent <name>` for agents that only execute code or tools, and `--silent-tool <name>` for tools that return nothing when all is well.
+3. Read the verdict, its confidence and its evidence, then open the log at that step and check it yourself:
    - an assumption or invented values: the agent lacked data; fix its access or tell it to stop and report instead of assuming;
    - a failed or empty tool call: fix the call or the tool;
    - a failure treated as success: tighten the checking agent's instructions;
-   - a correct value that was lost: fix the hand-off between the agents named.
-4. When the evidence is weak (scores below 2, or only "first contribution"), use a model judge: `brillq-culprit analyze <log> --judge <module:function> --protocol shortlist`.
+   - a correct value that was lost: fix the hand-off between the agents named;
+   - a wrong decision that worked (the user objects, a later call is refused, a call that was not expected): fix the rule or the check that should come before that call.
+4. When the verdict reads "Possible cause" (confidence low), it is a lead and not a finding. Use a model judge: `brillq-culprit analyze <log> --judge <module:function> --protocol shortlist`, or read the log yourself.
 5. If the system can be rerun with one step replaced, confirm the cause with `brillq_culprit.confirm` before changing prompts.
 6. After the fix, rerun the task and check that the same step no longer appears.
 

@@ -26,7 +26,7 @@ In every brillQ library also: a report page that runs a script or loads somethin
 | | |
 |---|---|
 | Network | none of its own; with a judge, the log goes to the function that you name, and from there to your model |
-| Files | reads the logs and the benchmark folder you name; writes the report you ask for |
+| Files | reads the logs, the file with expected calls and the benchmark folder you name; writes the report you ask for |
 | Programs | none; `--judge module:function` imports the module that you name, also from the current folder, so use it only in folders whose code you trust |
 | Environment | `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE` and `TERM` for the colours, `BRILLQ_DEBUG` to show full errors |
 | Data run as code | never: no `eval`, `exec` or `pickle` |

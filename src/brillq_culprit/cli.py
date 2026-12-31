@@ -7,10 +7,13 @@ import importlib
 import json
 import os
 import sys
+from pathlib import Path
+from typing import Any
 
 from . import __version__
 from ._console import echo, report_option, run_cli, save_report
 from .attribute import Attribution, attribute, printable, where
+from .decisions import expected_call
 from .judge import PROTOCOLS, Judge
 from .trace import Trace, load
 from .whowhen import BASELINES, Case, evaluate, random_baseline
@@ -21,6 +24,7 @@ HELP = """Find which agent and which step made a multi-agent task fail.
 examples:
   brillq-culprit analyze run.json
   brillq-culprit analyze run.json --expected "17.056" --markdown
+  brillq-culprit analyze run.json --expected-calls calls.json
   brillq-culprit analyze run.json --judge mypackage.judges:gpt --protocol shortlist
   brillq-culprit bench path/to/Who&When --split test
 """
@@ -41,11 +45,24 @@ def _judge(spec: str | None) -> Judge | None:
     return judge
 
 
+def _expected_calls(path: str | None) -> list[Any] | None:
+    """The calls in a JSON file: a list of {"name": ..., "arguments": {...}}."""
+    if path is None:
+        return None
+    calls = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(calls, list):
+        raise ValueError('--expected-calls: the file has to hold a list, such as [{"name": "cancel_order", "arguments": {"order_id": "A17"}}]')
+    for call in calls:
+        expected_call(call)
+    return calls
+
+
 def _markdown(result: Attribution, trace: Trace) -> str:
     lines = ["## Failure attribution", ""]
     if result.step is None:
         return "\n".join([*lines, "No responsible step found.", ""])
-    lines += [f"- {result.label}: **{result.step}** ({result.agent}){where(trace, result.step)}", f"- Why: {result.reason}",
+    lines += [f"- {result.label}: **{result.step}** ({result.agent}){where(trace, result.step)}",
+              f"- Confidence: {result.confidence}, {result.why_so_sure()}", f"- Why: {result.reason}",
               f"- Method: {result.method}", ""]
     if result.candidates:
         lines += ["| Step | Agent | Score | Evidence |", "|---|---|---|---|"]
@@ -58,10 +75,11 @@ def _markdown(result: Attribution, trace: Trace) -> str:
 def _analyze(args: argparse.Namespace) -> int:
     trace = load(args.trace, question=args.question or "", tool_agents=set(args.tool_agent))
     judge = _judge(args.judge)
+    known = {"expected_calls": _expected_calls(args.expected_calls), "silent_tools": args.silent_tool}
     if judge is not None:
-        result = PROTOCOLS[args.protocol](trace, judge, args.expected)
+        result = PROTOCOLS[args.protocol](trace, judge, args.expected, **known)
     else:
-        result = attribute(trace, args.expected)
+        result = attribute(trace, args.expected, **known)
     if args.report:
         from . import visual
 
@@ -121,6 +139,10 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("trace", help="messages JSON, {\"history\": [...]}, OTLP JSON or JSON lines")
     p.add_argument("--question", help="the task, when the trace does not start with it")
     p.add_argument("--expected", help="the correct answer, when known")
+    p.add_argument("--expected-calls", metavar="FILE", help="the tool calls that solve the task, when known: a JSON list of "
+                   "{\"name\": ..., \"arguments\": {...}}")
+    p.add_argument("--silent-tool", action="append", default=[], metavar="NAME",
+                   help="tool that returns nothing when all is well; * stands for any characters (repeatable)")
     p.add_argument("--tool-agent", action="append", default=[], help="agent that only runs tools (repeatable)")
     p.add_argument("--judge", help="module:function taking a prompt and returning the model's answer")
     p.add_argument("--protocol", choices=sorted(PROTOCOLS), default="shortlist")

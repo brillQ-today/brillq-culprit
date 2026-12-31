@@ -3,21 +3,29 @@
     python validation/run.py            download, measure, print the tables, write results.json
     python validation/run.py --check    measure again and exit 1 when a figure differs from results.json
 
-What is measured was written down before the library was run on TRAIL and AgentRx:
-
 - Who&When: the named agent and the named step are the ones the annotators marked (the measures of the
   paper). Only the half of the runs that was not used to design the rules (``Case.split == "test"``).
 - TRAIL: annotators marked every error they found in a trace, with its impact, and no single decisive
   step. Counted is (1) whether the step that Culprit names carries a marked error, and (2) whether it is
   the earliest step with an error of the highest impact in that trace, the closest these labels come to
   "the decisive step". A step is one model call of an agent with the tool call it makes and its result.
-- AgentRx: the step that the annotators marked as the root cause of a failed customer service run.
+  No rule was written or tuned on these labels.
+- Wrong decisions that work, on the airline runs of tau-bench and tau2-bench: failed runs in which the agent
+  changed something that was not to be changed, although every such call succeeded. The benchmarks say which
+  calls were expected; the first change that is not among them is the one to be named. No airline run was read
+  before the rules were settled. They were developed on the shop runs of the same benchmarks.
+  The successful runs of the same files show how often Culprit accuses an agent that did its work.
+- AgentRx: the step that the annotators marked as the root cause of a failed customer service run. These runs
+  are not a blind test: their labels were read while the rules for wrong decisions were written.
+- Confidence: how often the named step is right at each level. Above the threshold Culprit speaks of the
+  "Decisive step", below it of a "Possible cause".
 - The same 44 runs were marked by two groups of annotators (Who&When and AgentRx). How often the two
   groups name the same step shows how well the question can be answered at all.
 
 Baselines on the same steps: a random step (its expected value), the last step, the first step after the
-opening one, and the first step with an error word in it. No model is called, and the correct answer is given
-to the library only where it says so.
+opening one, the first step with an error word in it, and for wrong decisions the first and the last call that
+changed something. No model is called, and the correct answer or the expected calls are given to the library
+only where it says so.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -61,7 +70,23 @@ SOURCES: dict[str, dict[str, Any]] = {
         "licence": "MIT",
         "paths": ["/data/ground_truth/", "/data/tau_retail/tau_dataset_failed.json"],
     },
+    "taubench": {
+        "name": "tau-bench (Yao et al., 2024, arXiv 2406.12045)",
+        "url": "https://github.com/sierra-research/tau-bench",
+        "commit": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "licence": "MIT",
+        "paths": ["/historical_trajectories/*airline.json"],
+    },
+    "tau2bench": {
+        "name": "tau2-bench (Barres et al., 2025, arXiv 2506.07982)",
+        "url": "https://github.com/sierra-research/tau2-bench",
+        "commit": "9826b62bc1ef4d00e70339c0d84a083d7e35ec79",
+        "licence": "MIT",
+        "paths": ["/data/tau2/results/final/*airline*.json"],
+    },
 }
+AIRLINE_CHANGES = ("book_reservation", "cancel_reservation", "send_certificate", "update_reservation_baggages",
+                   "update_reservation_flights", "update_reservation_passengers")  # the tools that write to its database
 ERROR_WORD = re.compile(r"error|exception|traceback|failed|failure", re.I)
 IMPACT = {"HIGH": 3, "MEDIUM": 2, "LOW": 1}
 CATEGORIES = (  # the taxonomy of TRAIL, as listed in the scoring script of its authors
@@ -199,8 +224,16 @@ def culprit(trace: Trace) -> int | None:
 
 
 def guesses(traces: Iterable[Trace]) -> int:
-    """Runs where Culprit finds nothing in the log and says that the step it names is only a guess."""
+    """Runs where Culprit finds nothing in the log and says that the step it names is only its usual place."""
     return sum(attribute(trace).method == "fallback" for trace in traces)
+
+
+def by_confidence(verdicts: Iterable[tuple[str, bool]]) -> dict[str, Any]:
+    """How often the named step is the right one, for every level of confidence and for the two words used for it."""
+    rows = list(verdicts)
+    return {level: share(hit for given, hit in rows if given == level) for level in ("high", "medium", "low")} | {
+        "Decisive step": share(hit for given, hit in rows if given != "low"),
+        "Possible cause": share(hit for given, hit in rows if given == "low")}
 
 
 def last_step(trace: Trace) -> int | None:
@@ -261,7 +294,7 @@ def compare(hits: dict[str, list[bool]]) -> dict[str, Any]:
             for name, flags in hits.items()}
 
 
-# --- the four parts --------------------------------------------------------------------------------------
+# --- the parts -------------------------------------------------------------------------------------------
 
 def who_and_when(folder: Path) -> dict[str, Any]:
     cases = [c for c in load_cases(folder / "Who&When") if c.split == "test"]
@@ -284,6 +317,9 @@ def who_and_when(folder: Path) -> dict[str, Any]:
             | {"random": {"n": len(chosen), "share": round(chance["agent_accuracy"], 6)}},
             "step": compare({k: [s == c.step for (_, s), c in zip(v, chosen)] for k, v in given.items()})
             | {"random": {"n": len(chosen), "share": round(chance["step_accuracy"], 6)}},
+            "step_by_confidence": by_confidence((v.confidence, v.step == c.step) for c in chosen for v in [attribute(c.trace)]),
+            "agent_by_confidence": by_confidence((v.confidence, agent_match(v.agent, c.agent))
+                                                 for c in chosen for v in [attribute(c.trace)]),
         }
     return out
 
@@ -310,6 +346,7 @@ def trail(folder: Path) -> dict[str, Any]:
     chance: dict[str, dict[str, list[float]]] = {}
     without_errors: dict[str, int] = {}
     traces: dict[str, list[Trace]] = {}
+    levels: dict[str, list[str]] = {}
     lost = 0
     found: dict[str, dict[str, list[bool]]] = {}
     marked_steps: dict[str, list[bool]] = {}
@@ -330,6 +367,7 @@ def trail(folder: Path) -> dict[str, Any]:
         order = list(dict.fromkeys(u for s, u in zip(run.steps, run.unit_of_step) if run.trace.acts(s)))
         first = next(u for u in order if marked.get(u) == max(marked.values()))
         traces.setdefault(system, []).append(run.trace)
+        levels.setdefault(system, []).append(attribute(run.trace).confidence)
         for name, method in METHODS.items():
             step = method(run.trace)
             unit = None if step is None else run.unit_of_step[step]
@@ -350,6 +388,8 @@ def trail(folder: Path) -> dict[str, Any]:
             "runs_without_evidence": guesses(traces[system]),
             "named_step_has_a_marked_error": compare(named[system]) | {"random": expected(chance[system]["marked"])},
             "earliest_error_of_highest_impact": compare(earliest[system]) | {"random": expected(chance[system]["first"])},
+            "marked_error_by_confidence": by_confidence(zip(levels[system], named[system]["brillQ Culprit"])),
+            "earliest_error_by_confidence": by_confidence(zip(levels[system], earliest[system]["brillQ Culprit"])),
             "evidence_at_steps_with_a_marked_error": share(marked_steps[system]),
             "evidence_at_steps_without_one": share(other_steps[system]),
             "evidence_by_category": {name: share(flags) for name, flags in
@@ -364,6 +404,92 @@ def _with_evidence(trace: Trace) -> set[int]:
     return {c.step for c in attribute(trace).candidates if any(s.kind != "first-contribution" for s in c.signals)}
 
 
+# --- wrong decisions that work ---------------------------------------------------------------------------
+
+def service_runs(folder: Path) -> Iterator[tuple[list[dict[str, Any]], bool, list[dict[str, Any]]]]:
+    """(messages, whether the task was solved, the calls that were expected) of every run in the files of a benchmark."""
+    for path in sorted(folder.glob("historical_trajectories/*.json")):
+        for run in read_json(path):
+            yield run["traj"], run["reward"] >= 1, [{"name": a["name"], "arguments": a["kwargs"]} for a in run["info"]["task"]["actions"]]
+    for path in sorted(folder.glob("data/tau2/results/final/*.json")):
+        data = read_json(path)
+        tasks = {task["id"]: task["evaluation_criteria"]["actions"] or [] for task in data["tasks"]}
+        for run in data["simulations"]:
+            yield (run["messages"], run["reward_info"]["reward"] >= 1,
+                   [{"name": a["name"], "arguments": a["arguments"]} for a in tasks[run["task_id"]]])
+
+
+def plain(value: Any) -> str:
+    """A value as text that does not depend on capitals, on the order inside it, or on 5 against 5.0."""
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{k}:{plain(v)}" for k, v in sorted(value.items())) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(sorted(map(plain, value))) + "]"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{float(value):g}"
+    return str(value).strip().lower()
+
+
+def changes_made(messages: list[dict[str, Any]], tools: Iterable[str]) -> list[tuple[int, str, str]]:
+    """(message, tool, arguments) of every call that changed something: one of the writing tools, without an error.
+    The logs of tau-bench use the same id for several calls, so the answer is the next one with the id of the call."""
+    out = []
+    for number, message in enumerate(messages):
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or call
+            answer = next((m for m in messages[number + 1:] if m["role"] == "tool"
+                           and (m.get("tool_call_id") or m.get("id")) == call["id"]), {})
+            if function["name"] in tools and not answer.get("error") and not str(answer.get("content")).lower().startswith("error"):
+                given = function["arguments"]
+                out.append((number, function["name"], plain(json.loads(given) if isinstance(given, str) else given)))
+    return out
+
+
+def wrong_change(messages: list[dict[str, Any]], expected_calls: list[dict[str, Any]], tools: Iterable[str]) -> int | None:
+    """The message with the first change that is not among the expected ones."""
+    left = Counter((a["name"], plain(a["arguments"])) for a in expected_calls)
+    for number, name, given in changes_made(messages, tools):
+        if not left[name, given]:
+            return number
+        left[name, given] -= 1
+    return None
+
+
+def wrong_decisions(folder: Path, tools: tuple[str, ...] = AIRLINE_CHANGES) -> dict[str, Any]:
+    """Failed runs in which a change that should not have been made went through, and the successful runs beside them."""
+    hits: dict[str, list[bool]] = {name: [] for name in (*METHODS, "first call that changed something", "last call that changed something")}
+    chances: list[float] = []
+    among_changes: list[float] = []
+    several: list[int] = []
+    levels: list[tuple[str, bool]] = []
+    decisive: dict[bool, list[bool]] = {True: [], False: []}
+    for messages, solved, expected_calls in service_runs(folder):
+        trace = from_messages(messages)
+        verdict = attribute(trace)
+        decisive[solved].append(verdict.label == "Decisive step")
+        wrong = None if solved else wrong_change(messages, expected_calls, tools)
+        if wrong is None:
+            continue
+        for name, method in METHODS.items():
+            step = method(trace)
+            hits[name].append(step is not None and trace.steps[step].meta["message"] == wrong)
+        made = sorted({number for number, _, _ in changes_made(messages, tools)})
+        hits["first call that changed something"].append(made[0] == wrong)
+        hits["last call that changed something"].append(made[-1] == wrong)
+        among_changes.append(1 / len(made))
+        if len(made) > 1:
+            several.append(len(among_changes) - 1)
+        acting = {s.meta["message"] for s in trace.steps if trace.acts(s)}
+        chances.append(1 / len(acting))
+        levels.append((verdict.confidence, hits["brillQ Culprit"][-1]))
+    return {"runs": len(levels), "failed_runs": len(decisive[False]), "successful_runs": len(decisive[True]),
+            "step": compare(hits) | {"random": expected(chances), "random call that changed something": expected(among_changes)},
+            "step_when_several_calls_changed_something": compare({name: [flags[i] for i in several] for name, flags in hits.items()})
+            | {"random call that changed something": expected(among_changes[i] for i in several)},
+            "step_by_confidence": by_confidence(levels),
+            "called_decisive_in_failed_runs": share(decisive[False]), "called_decisive_in_successful_runs": share(decisive[True])}
+
+
 def _root_cause(label: dict[str, Any]) -> dict[str, Any]:
     chosen = str(label["root_cause"]["failure_id"])  # written as text in one label
     cause: dict[str, Any] = next(f for f in label["failures"] if str(f["failure_id"]) == chosen)
@@ -372,22 +498,28 @@ def _root_cause(label: dict[str, Any]) -> dict[str, Any]:
 
 def customer_service(folder: Path) -> dict[str, Any]:
     labels = read_json(folder / "data/ground_truth/tau_ground_truth.json")
-    logs = {run["task_id"]: run["traj"] for run in read_json(folder / "data/tau_retail/tau_dataset_failed.json")}
+    logs = {run["task_id"]: run for run in read_json(folder / "data/tau_retail/tau_dataset_failed.json")}
     hits: dict[str, list[bool]] = {name: [] for name in METHODS}
+    with_calls: list[bool] = []
     chances: list[float] = []
     by_user: list[bool] = []
     by_category: dict[str, list[int]] = {}
     traces: list[Trace] = []
+    levels: list[str] = []
     on_think = 0
     for label in labels:
-        trace = from_messages(logs[label["trajectory_id"]])
+        log = logs[label["trajectory_id"]]
+        trace = from_messages(log["traj"])
         traces.append(trace)
+        levels.append(attribute(trace).confidence)
         on_think += trace.steps[attribute(trace).step or 0].tool == "think"
         cause = _root_cause(label)
         message = cause["step_number"] - 1  # steps are counted from 1
         for name, method in METHODS.items():
             step = method(trace)
             hits[name].append(step is not None and trace.steps[step].meta["message"] == message)
+        known = attribute(trace, expected_calls=log["info"]["task"]["actions"]).step
+        with_calls.append(known is not None and trace.steps[known].meta["message"] == message)
         acting = {s.meta["message"] for s in trace.steps if trace.acts(s)}
         chances.append((message in acting) / len(acting))
         by_user.append(cause["failed_agent"] == "User")
@@ -401,6 +533,9 @@ def customer_service(folder: Path) -> dict[str, Any]:
             "step_when_the_agent_is_the_cause": compare(
                 {name: [flags[i] for i in agent_only] for name, flags in hits.items()})
             | {"random": expected([chances[i] for i in agent_only])},
+            "step_with_the_expected_calls": share(with_calls),
+            "step_with_the_expected_calls_when_the_agent_is_the_cause": share(with_calls[i] for i in agent_only),
+            "step_by_confidence": by_confidence(zip(levels, hits["brillQ Culprit"])),
             "found_by_category": {k: {"hits": v[0], "n": v[1]} for k, v in sorted(by_category.items(), key=lambda i: -i[1][1])}}
 
 
@@ -439,6 +574,7 @@ def measure(cache: Path) -> dict[str, Any]:
         "sources": {key: {k: s[k] for k in ("name", "url", "commit", "licence")} for key, s in SOURCES.items()},
         "who_and_when_held_out": who_and_when(folders["whowhen"]),
         "trail": trail(folders["trail"]),
+        "wrong_decisions_airline": {"tau-bench": wrong_decisions(folders["taubench"]), "tau2-bench": wrong_decisions(folders["tau2bench"])},
         "agentrx_customer_service": customer_service(folders["agentrx"]),
         "two_groups_of_annotators": two_groups(folders["whowhen"], folders["agentrx"]),
     }
@@ -449,27 +585,42 @@ def cell(result: dict[str, Any]) -> str:
     return text + (f" [{result['ci95'][0]:.0%}, {result['ci95'][1]:.0%}]" if "ci95" in result else "")
 
 
+def levels(part: dict[str, Any]) -> str:
+    return ", ".join(f"{level} {result['hits']}/{result['n']}" for level, result in part.items())
+
+
 def show(results: dict[str, Any]) -> None:
     def table(title: str, part: dict[str, Any], columns: dict[str, dict[str, Any]]) -> None:
-        print(f"\n{title}; no evidence in {part['runs_without_evidence']} of them")
+        print(f"\n{title}" + (f"; no evidence in {part['runs_without_evidence']} of them" if "runs_without_evidence" in part else ""))
         width = max(len(name) for column in columns.values() for name in column)
         print(" " * (width + 2) + "".join(f"{name:<26}" for name in columns))
         for name in dict.fromkeys(name for column in columns.values() for name in column):
-            print(f"  {name:<{width}}" + "".join(f"{cell(column[name]):<26}" for column in columns.values()))
+            print(f"  {name:<{width}}" + "".join(f"{cell(column[name]) if name in column else '':<26}" for column in columns.values()))
 
     for subset, part in results["who_and_when_held_out"].items():
         table(f"Who&When, {subset}, held-out half, {part['runs']} runs", part, {"agent": part["agent"], "step": part["step"]})
+        print(f"  by confidence: the step {levels(part['step_by_confidence'])}; the agent {levels(part['agent_by_confidence'])}")
     for system in ("GAIA", "SWE Bench"):
         part = results["trail"][system]
         table(f"TRAIL, {system}, {part['runs']} runs with marked errors", part,
               {"has a marked error": part["named_step_has_a_marked_error"],
                "earliest, highest impact": part["earliest_error_of_highest_impact"]})
+        print(f"  by confidence: a marked error {levels(part['marked_error_by_confidence'])}")
         print(f"  share of steps where Culprit has evidence: with a marked error "
               f"{cell(part['evidence_at_steps_with_a_marked_error'])}, without {cell(part['evidence_at_steps_without_one'])}")
         print("  by category:", ", ".join(f"{name} {v['hits']}/{v['n']}" for name, v in part["evidence_by_category"].items()))
+    for source, part in results["wrong_decisions_airline"].items():
+        table(f"Wrong decisions that work, airline runs of {source}: {part['runs']} of {part['failed_runs']} failed runs", part,
+              {"the wrong change": part["step"], "with several changes": part["step_when_several_calls_changed_something"]})
+        print(f"  by confidence: {levels(part['step_by_confidence'])}")
+        print(f"  a decisive step is named in {cell(part['called_decisive_in_failed_runs'])} of the failed and in "
+              f"{cell(part['called_decisive_in_successful_runs'])} of the {part['successful_runs']} successful runs")
     part = results["agentrx_customer_service"]
     table(f"AgentRx, customer service, {part['runs']} runs ({part['root_cause_is_the_customer']} caused by the customer)", part,
           {"root cause step": part["step"], "agent is the cause": part["step_when_the_agent_is_the_cause"]})
+    print(f"  with the expected calls known: {cell(part['step_with_the_expected_calls'])}, when the agent is the cause "
+          f"{cell(part['step_with_the_expected_calls_when_the_agent_is_the_cause'])}")
+    print(f"  by confidence: {levels(part['step_by_confidence'])}")
     print(f"  verdicts on a think tool that returns nothing: {part['verdicts_on_a_think_tool_that_returns_nothing']}")
     print("  found by category:", ", ".join(f"{k} {v['hits']}/{v['n']}" for k, v in part["found_by_category"].items()))
     part = results["two_groups_of_annotators"]

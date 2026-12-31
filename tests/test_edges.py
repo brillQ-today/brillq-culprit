@@ -45,11 +45,15 @@ def test_content_in_blocks_plain_strings_and_nested_results():
     assert [s.content for s in trace.steps] == ["Find \nthe price", 'shop({"q": "tea"})', "12 euros", '{"price": 12}']
     nested = from_messages([{"name": "Ann", "content": [{"type": "text", "text": "seen:"}, {"type": "tool_result", "content": ["a", {"type": "text", "text": "b"}]}]}])
     assert any("a\nb" in step.content for step in nested.steps)
+    inside = from_messages([{"role": "tool", "name": "shop", "content": [{"type": "tool_result", "content": [{"type": "text", "text": "b"}]}]}])
+    assert [s.content for s in inside.steps] == ["b"]
 
 
 def test_a_tool_result_that_nobody_asked_for_is_its_own_author():
     trace = from_messages([{"role": "tool", "content": "error: no such file"}, {"role": "assistant", "content": "ok"}])
     assert trace.author_of(0) == 0
+    asked_between = chat(("user", "go"), ("Coder", "print(1)"), ("user", "Go on."), ("Computer_terminal", "Error: x"))
+    assert asked_between.author_of(3) == 1
 
 
 def test_attributes_that_hold_nothing_or_text_that_only_looks_like_json():
@@ -64,6 +68,9 @@ def test_calls_that_only_the_model_message_shows():
                                                        {"type": "tool_call", "name": "search", "arguments": {"q": "x"}}]}])
     trace = from_otlp(otlp(("chat", 1, 2, {"gen_ai.operation.name": "chat", "gen_ai.output.messages": said}, "")))
     assert [(s.kind, s.content) for s in trace.steps] == [("message", "Looking it up."), ("tool_call", 'search({"q": "x"})')]
+    wordless = json.dumps([{"role": "assistant", "parts": [{"type": "tool_call", "name": "search", "arguments": {"q": "x"}}]}])
+    trace = from_otlp(otlp(("chat", 1, 2, {"gen_ai.operation.name": "chat", "gen_ai.output.messages": wordless}, "")))
+    assert [(s.kind, s.content) for s in trace.steps] == [("tool_call", 'search({"q": "x"})')]
 
 
 def test_an_agent_whose_last_words_are_not_in_any_model_call():
@@ -105,6 +112,8 @@ def test_values_of_the_user_are_not_blamed_and_a_lost_value_needs_a_later_step()
     trace = chat(("Ann", "The first estimate is 40."), ("user", "I have read 41 somewhere."), ("Bob", "FINAL ANSWER: 41"))
     found = {s.kind: s.step for s in find(trace, "57")}
     assert found.get("wrong-value-origin") == 2
+    cut = chat(("user", "go"), ("Ann", "FINAL ANSWER: " + "x " * 248 + "1234567"))
+    assert "wrong-value-origin" not in {kind for _, kind in kinds(cut, "99")}  # only the first digits are part of the answer
     last = Trace([Step(0, "user", "go"), Step(1, "Ann", "FINAL ANSWER: seven"), Step(2, "tool", "57", "tool_result")])
     assert "correct-value-lost" not in {kind for _, kind in kinds(last, "57")}
 
@@ -126,7 +135,7 @@ def test_a_run_without_steps(tmp_path, capsys):
 def test_a_decisive_step_that_the_log_does_not_hold():
     trace = chat(("user", "go"), ("Ann", "done"))
     text = Attribution("Ann", 7, "said so", "judge").to_text(trace)
-    assert "Decisive step: 7" in text and '"' not in text.split("Why")[0]
+    assert "Possible cause: 7" in text and '"' not in text.split("Why")[0]
     bare = Attribution("Ann", 1, "said so", "judge")
     from brillq_culprit.cli import _markdown
     assert "| Step |" not in _markdown(bare, trace) and "**1**" in _markdown(bare, trace)

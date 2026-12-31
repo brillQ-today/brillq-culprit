@@ -17,29 +17,41 @@
       "url": "https://github.com/microsoft/AgentRx",
       "commit": "7a18c79708e7671be15124460f4f7296107c2a55",
       "licence": "MIT"
+    },
+    "taubench": {
+      "name": "tau-bench (Yao et al., 2024, arXiv 2406.12045)",
+      "url": "https://github.com/sierra-research/tau-bench",
+      "commit": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+      "licence": "MIT"
+    },
+    "tau2bench": {
+      "name": "tau2-bench (Barres et al., 2025, arXiv 2506.07982)",
+      "url": "https://github.com/sierra-research/tau2-bench",
+      "commit": "9826b62bc1ef4d00e70339c0d84a083d7e35ec79",
+      "licence": "MIT"
     }
   },
   "who_and_when_held_out": {
     "Algorithm-Generated": {
       "runs": 65,
-      "runs_without_evidence": 14,
+      "runs_without_evidence": 13,
       "agent": {
         "brillQ Culprit": {
-          "hits": 42,
+          "hits": 44,
           "n": 65,
-          "share": 0.6462,
+          "share": 0.6769,
           "ci95": [
-            0.5248,
-            0.7512
+            0.5561,
+            0.778
           ]
         },
         "brillQ Culprit, answer not known": {
-          "hits": 38,
+          "hits": 39,
           "n": 65,
-          "share": 0.5846,
+          "share": 0.6,
           "ci95": [
-            0.4634,
-            0.6964
+            0.4786,
+            0.7103
           ]
         },
         "last step": {
@@ -52,14 +64,14 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 21,
-              "only_baseline": 13,
-              "p_value": 0.23
+              "only_culprit": 22,
+              "only_baseline": 12,
+              "p_value": 0.12
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 20,
+              "only_culprit": 21,
               "only_baseline": 16,
-              "p_value": 0.62
+              "p_value": 0.51
             }
           }
         },
@@ -74,13 +86,13 @@
           "against": {
             "brillQ Culprit": {
               "only_culprit": 17,
-              "only_baseline": 8,
-              "p_value": 0.11
+              "only_baseline": 6,
+              "p_value": 0.035
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 14,
-              "only_baseline": 9,
-              "p_value": 0.4
+              "only_baseline": 8,
+              "p_value": 0.29
             }
           }
         },
@@ -94,13 +106,13 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 14,
-              "only_baseline": 10,
-              "p_value": 0.54
+              "only_culprit": 15,
+              "only_baseline": 9,
+              "p_value": 0.31
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 14,
-              "only_baseline": 14,
+              "only_baseline": 13,
               "p_value": 1.0
             }
           }
@@ -116,13 +128,13 @@
           "against": {
             "brillQ Culprit": {
               "only_culprit": 24,
-              "only_baseline": 8,
-              "p_value": 0.007
+              "only_baseline": 6,
+              "p_value": 0.0014
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 21,
-              "only_baseline": 9,
-              "p_value": 0.043
+              "only_baseline": 8,
+              "p_value": 0.024
             }
           }
         },
@@ -133,12 +145,12 @@
       },
       "step": {
         "brillQ Culprit": {
-          "hits": 31,
+          "hits": 32,
           "n": 65,
-          "share": 0.4769,
+          "share": 0.4923,
           "ci95": [
-            0.3602,
-            0.5962
+            0.3746,
+            0.6108
           ]
         },
         "brillQ Culprit, answer not known": {
@@ -160,9 +172,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 31,
+              "only_culprit": 32,
               "only_baseline": 2,
-              "p_value": 1.3e-07
+              "p_value": 6.9e-08
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 27,
@@ -181,9 +193,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 19,
+              "only_culprit": 20,
               "only_baseline": 4,
-              "p_value": 0.0026
+              "p_value": 0.0015
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 15,
@@ -202,9 +214,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 18,
+              "only_culprit": 19,
               "only_baseline": 4,
-              "p_value": 0.0043
+              "p_value": 0.0026
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 15,
@@ -223,9 +235,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 20,
+              "only_culprit": 21,
               "only_baseline": 5,
-              "p_value": 0.0041
+              "p_value": 0.0025
             },
             "brillQ Culprit, answer not known": {
               "only_culprit": 16,
@@ -238,6 +250,100 @@
           "n": 65,
           "share": 0.120769
         }
+      },
+      "step_by_confidence": {
+        "high": {
+          "hits": 5,
+          "n": 12,
+          "share": 0.4167,
+          "ci95": [
+            0.1933,
+            0.6805
+          ]
+        },
+        "medium": {
+          "hits": 7,
+          "n": 12,
+          "share": 0.5833,
+          "ci95": [
+            0.3195,
+            0.8067
+          ]
+        },
+        "low": {
+          "hits": 15,
+          "n": 41,
+          "share": 0.3659,
+          "ci95": [
+            0.2359,
+            0.5188
+          ]
+        },
+        "Decisive step": {
+          "hits": 12,
+          "n": 24,
+          "share": 0.5,
+          "ci95": [
+            0.3143,
+            0.6857
+          ]
+        },
+        "Possible cause": {
+          "hits": 15,
+          "n": 41,
+          "share": 0.3659,
+          "ci95": [
+            0.2359,
+            0.5188
+          ]
+        }
+      },
+      "agent_by_confidence": {
+        "high": {
+          "hits": 8,
+          "n": 12,
+          "share": 0.6667,
+          "ci95": [
+            0.3906,
+            0.8619
+          ]
+        },
+        "medium": {
+          "hits": 8,
+          "n": 12,
+          "share": 0.6667,
+          "ci95": [
+            0.3906,
+            0.8619
+          ]
+        },
+        "low": {
+          "hits": 23,
+          "n": 41,
+          "share": 0.561,
+          "ci95": [
+            0.4104,
+            0.7011
+          ]
+        },
+        "Decisive step": {
+          "hits": 16,
+          "n": 24,
+          "share": 0.6667,
+          "ci95": [
+            0.4671,
+            0.8203
+          ]
+        },
+        "Possible cause": {
+          "hits": 23,
+          "n": 41,
+          "share": 0.561,
+          "ci95": [
+            0.4104,
+            0.7011
+          ]
+        }
       }
     },
     "Hand-Crafted": {
@@ -245,21 +351,21 @@
       "runs_without_evidence": 2,
       "agent": {
         "brillQ Culprit": {
-          "hits": 14,
+          "hits": 15,
           "n": 25,
-          "share": 0.56,
+          "share": 0.6,
           "ci95": [
-            0.3707,
-            0.7333
+            0.4074,
+            0.766
           ]
         },
         "brillQ Culprit, answer not known": {
-          "hits": 12,
+          "hits": 13,
           "n": 25,
-          "share": 0.48,
+          "share": 0.52,
           "ci95": [
-            0.3003,
-            0.665
+            0.335,
+            0.6997
           ]
         },
         "last step": {
@@ -272,14 +378,14 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 4,
+              "only_culprit": 5,
               "only_baseline": 5,
               "p_value": 1.0
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 4,
+              "only_culprit": 5,
               "only_baseline": 7,
-              "p_value": 0.55
+              "p_value": 0.77
             }
           }
         },
@@ -293,14 +399,14 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 11,
+              "only_culprit": 12,
               "only_baseline": 4,
-              "p_value": 0.12
+              "p_value": 0.077
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 9,
+              "only_culprit": 10,
               "only_baseline": 4,
-              "p_value": 0.27
+              "p_value": 0.18
             }
           }
         },
@@ -314,14 +420,14 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 9,
+              "only_culprit": 10,
               "only_baseline": 5,
-              "p_value": 0.42
+              "p_value": 0.3
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 9,
+              "only_culprit": 10,
               "only_baseline": 7,
-              "p_value": 0.8
+              "p_value": 0.63
             }
           }
         },
@@ -336,13 +442,13 @@
           "against": {
             "brillQ Culprit": {
               "only_culprit": 5,
-              "only_baseline": 7,
-              "p_value": 0.77
+              "only_baseline": 6,
+              "p_value": 1.0
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 5,
-              "only_baseline": 9,
-              "p_value": 0.42
+              "only_culprit": 4,
+              "only_baseline": 7,
+              "p_value": 0.55
             }
           }
         },
@@ -362,12 +468,12 @@
           ]
         },
         "brillQ Culprit, answer not known": {
-          "hits": 3,
+          "hits": 2,
           "n": 25,
-          "share": 0.12,
+          "share": 0.08,
           "ci95": [
-            0.0417,
-            0.2996
+            0.0222,
+            0.2497
           ]
         },
         "last step": {
@@ -385,9 +491,9 @@
               "p_value": 1.0
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 3,
+              "only_culprit": 2,
               "only_baseline": 4,
-              "p_value": 1.0
+              "p_value": 0.69
             }
           }
         },
@@ -406,9 +512,9 @@
               "p_value": 0.25
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 3,
+              "only_culprit": 2,
               "only_baseline": 0,
-              "p_value": 0.25
+              "p_value": 0.5
             }
           }
         },
@@ -427,7 +533,7 @@
               "p_value": 1.0
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 3,
+              "only_culprit": 2,
               "only_baseline": 2,
               "p_value": 1.0
             }
@@ -448,15 +554,109 @@
               "p_value": 1.0
             },
             "brillQ Culprit, answer not known": {
-              "only_culprit": 2,
+              "only_culprit": 1,
               "only_baseline": 3,
-              "p_value": 1.0
+              "p_value": 0.62
             }
           }
         },
         "random": {
           "n": 25,
           "share": 0.03212
+        }
+      },
+      "step_by_confidence": {
+        "high": {
+          "hits": 0,
+          "n": 9,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.2991
+          ]
+        },
+        "medium": {
+          "hits": 0,
+          "n": 5,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.4345
+          ]
+        },
+        "low": {
+          "hits": 2,
+          "n": 11,
+          "share": 0.1818,
+          "ci95": [
+            0.0514,
+            0.477
+          ]
+        },
+        "Decisive step": {
+          "hits": 0,
+          "n": 14,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.2153
+          ]
+        },
+        "Possible cause": {
+          "hits": 2,
+          "n": 11,
+          "share": 0.1818,
+          "ci95": [
+            0.0514,
+            0.477
+          ]
+        }
+      },
+      "agent_by_confidence": {
+        "high": {
+          "hits": 6,
+          "n": 9,
+          "share": 0.6667,
+          "ci95": [
+            0.3542,
+            0.8794
+          ]
+        },
+        "medium": {
+          "hits": 2,
+          "n": 5,
+          "share": 0.4,
+          "ci95": [
+            0.1176,
+            0.7693
+          ]
+        },
+        "low": {
+          "hits": 5,
+          "n": 11,
+          "share": 0.4545,
+          "ci95": [
+            0.2127,
+            0.7199
+          ]
+        },
+        "Decisive step": {
+          "hits": 8,
+          "n": 14,
+          "share": 0.5714,
+          "ci95": [
+            0.3259,
+            0.7862
+          ]
+        },
+        "Possible cause": {
+          "hits": 5,
+          "n": 11,
+          "share": 0.4545,
+          "ci95": [
+            0.2127,
+            0.7199
+          ]
         }
       }
     }
@@ -465,15 +665,15 @@
     "GAIA": {
       "runs": 114,
       "runs_without_marked_errors": 3,
-      "runs_without_evidence": 45,
+      "runs_without_evidence": 46,
       "named_step_has_a_marked_error": {
         "brillQ Culprit": {
-          "hits": 57,
+          "hits": 55,
           "n": 114,
-          "share": 0.5,
+          "share": 0.4825,
           "ci95": [
-            0.4097,
-            0.5903
+            0.3928,
+            0.5732
           ]
         },
         "last step": {
@@ -486,9 +686,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 54,
+              "only_culprit": 52,
               "only_baseline": 5,
-              "p_value": 1.9e-11
+              "p_value": 6.4e-11
             }
           }
         },
@@ -502,9 +702,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 22,
+              "only_culprit": 20,
               "only_baseline": 5,
-              "p_value": 0.0015
+              "p_value": 0.0041
             }
           }
         },
@@ -518,9 +718,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 41,
-              "only_baseline": 14,
-              "p_value": 0.00036
+              "only_culprit": 40,
+              "only_baseline": 15,
+              "p_value": 0.001
             }
           }
         },
@@ -531,12 +731,12 @@
       },
       "earliest_error_of_highest_impact": {
         "brillQ Culprit": {
-          "hits": 35,
+          "hits": 34,
           "n": 114,
-          "share": 0.307,
+          "share": 0.2982,
           "ci95": [
-            0.2298,
-            0.3968
+            0.222,
+            0.3877
           ]
         },
         "last step": {
@@ -549,9 +749,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 35,
+              "only_culprit": 34,
               "only_baseline": 1,
-              "p_value": 1.1e-09
+              "p_value": 2.1e-09
             }
           }
         },
@@ -565,9 +765,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 23,
+              "only_culprit": 22,
               "only_baseline": 2,
-              "p_value": 1.9e-05
+              "p_value": 3.6e-05
             }
           }
         },
@@ -581,9 +781,9 @@
           ],
           "against": {
             "brillQ Culprit": {
-              "only_culprit": 31,
+              "only_culprit": 30,
               "only_baseline": 13,
-              "p_value": 0.0096
+              "p_value": 0.014
             }
           }
         },
@@ -592,22 +792,116 @@
           "share": 0.150025
         }
       },
+      "marked_error_by_confidence": {
+        "high": {
+          "hits": 10,
+          "n": 12,
+          "share": 0.8333,
+          "ci95": [
+            0.552,
+            0.953
+          ]
+        },
+        "medium": {
+          "hits": 17,
+          "n": 24,
+          "share": 0.7083,
+          "ci95": [
+            0.5083,
+            0.8509
+          ]
+        },
+        "low": {
+          "hits": 28,
+          "n": 78,
+          "share": 0.359,
+          "ci95": [
+            0.2615,
+            0.4697
+          ]
+        },
+        "Decisive step": {
+          "hits": 27,
+          "n": 36,
+          "share": 0.75,
+          "ci95": [
+            0.5893,
+            0.8625
+          ]
+        },
+        "Possible cause": {
+          "hits": 28,
+          "n": 78,
+          "share": 0.359,
+          "ci95": [
+            0.2615,
+            0.4697
+          ]
+        }
+      },
+      "earliest_error_by_confidence": {
+        "high": {
+          "hits": 4,
+          "n": 12,
+          "share": 0.3333,
+          "ci95": [
+            0.1381,
+            0.6094
+          ]
+        },
+        "medium": {
+          "hits": 16,
+          "n": 24,
+          "share": 0.6667,
+          "ci95": [
+            0.4671,
+            0.8203
+          ]
+        },
+        "low": {
+          "hits": 14,
+          "n": 78,
+          "share": 0.1795,
+          "ci95": [
+            0.11,
+            0.279
+          ]
+        },
+        "Decisive step": {
+          "hits": 20,
+          "n": 36,
+          "share": 0.5556,
+          "ci95": [
+            0.3958,
+            0.7046
+          ]
+        },
+        "Possible cause": {
+          "hits": 14,
+          "n": 78,
+          "share": 0.1795,
+          "ci95": [
+            0.11,
+            0.279
+          ]
+        }
+      },
       "evidence_at_steps_with_a_marked_error": {
-        "hits": 150,
+        "hits": 149,
         "n": 364,
-        "share": 0.4121,
+        "share": 0.4093,
         "ci95": [
-          0.3627,
-          0.4633
+          0.36,
+          0.4605
         ]
       },
       "evidence_at_steps_without_one": {
-        "hits": 218,
+        "hits": 219,
         "n": 1118,
-        "share": 0.195,
+        "share": 0.1959,
         "ci95": [
-          0.1728,
-          0.2192
+          0.1737,
+          0.2202
         ]
       },
       "evidence_by_category": {
@@ -630,30 +924,30 @@
           ]
         },
         "Goal Deviation": {
-          "hits": 22,
+          "hits": 21,
           "n": 63,
-          "share": 0.3492,
+          "share": 0.3333,
           "ci95": [
-            0.2433,
-            0.4725
+            0.2295,
+            0.4563
           ]
         },
         "Tool-related": {
-          "hits": 31,
+          "hits": 30,
           "n": 46,
-          "share": 0.6739,
+          "share": 0.6522,
           "ci95": [
-            0.5297,
-            0.7913
+            0.5077,
+            0.7732
           ]
         },
         "Tool Selection Errors": {
-          "hits": 14,
+          "hits": 13,
           "n": 45,
-          "share": 0.3111,
+          "share": 0.2889,
           "ci95": [
-            0.1953,
-            0.4566
+            0.1773,
+            0.4337
           ]
         },
         "Task Orchestration": {
@@ -914,32 +1208,126 @@
           "share": 0.079795
         }
       },
+      "marked_error_by_confidence": {
+        "high": {
+          "hits": 0,
+          "n": 0,
+          "share": null,
+          "ci95": [
+            0.0,
+            1.0
+          ]
+        },
+        "medium": {
+          "hits": 5,
+          "n": 5,
+          "share": 1.0,
+          "ci95": [
+            0.5655,
+            1.0
+          ]
+        },
+        "low": {
+          "hits": 14,
+          "n": 25,
+          "share": 0.56,
+          "ci95": [
+            0.3707,
+            0.7333
+          ]
+        },
+        "Decisive step": {
+          "hits": 5,
+          "n": 5,
+          "share": 1.0,
+          "ci95": [
+            0.5655,
+            1.0
+          ]
+        },
+        "Possible cause": {
+          "hits": 14,
+          "n": 25,
+          "share": 0.56,
+          "ci95": [
+            0.3707,
+            0.7333
+          ]
+        }
+      },
+      "earliest_error_by_confidence": {
+        "high": {
+          "hits": 0,
+          "n": 0,
+          "share": null,
+          "ci95": [
+            0.0,
+            1.0
+          ]
+        },
+        "medium": {
+          "hits": 2,
+          "n": 5,
+          "share": 0.4,
+          "ci95": [
+            0.1176,
+            0.7693
+          ]
+        },
+        "low": {
+          "hits": 8,
+          "n": 25,
+          "share": 0.32,
+          "ci95": [
+            0.1721,
+            0.5159
+          ]
+        },
+        "Decisive step": {
+          "hits": 2,
+          "n": 5,
+          "share": 0.4,
+          "ci95": [
+            0.1176,
+            0.7693
+          ]
+        },
+        "Possible cause": {
+          "hits": 8,
+          "n": 25,
+          "share": 0.32,
+          "ci95": [
+            0.1721,
+            0.5159
+          ]
+        }
+      },
       "evidence_at_steps_with_a_marked_error": {
-        "hits": 70,
+        "hits": 72,
         "n": 188,
-        "share": 0.3723,
+        "share": 0.383,
         "ci95": [
-          0.3064,
-          0.4434
+          0.3165,
+          0.4542
         ]
       },
       "evidence_at_steps_without_one": {
-        "hits": 80,
+        "hits": 83,
         "n": 268,
-        "share": 0.2985,
+        "share": 0.3097,
         "ci95": [
-          0.2469,
-          0.3558
+          0.2574,
+          0.3674
         ]
       },
       "evidence_by_category": {
         "Instruction Non-compliance": {
-          "hits": 39,
+          "hits": 41,
           "n": 89,
-          "share": 0.4382,
+          "share": 0.4607,
           "ci95": [
-            0.3398,
-            0.5417
+            0.3609,
+            0.5637
           ]
         },
         "Formatting Errors": {
@@ -1054,19 +1442,549 @@
     },
     "labels_that_name_no_span": 2
   },
+  "wrong_decisions_airline": {
+    "tau-bench": {
+      "runs": 222,
+      "failed_runs": 332,
+      "successful_runs": 268,
+      "step": {
+        "brillQ Culprit": {
+          "hits": 181,
+          "n": 222,
+          "share": 0.8153,
+          "ci95": [
+            0.7591,
+            0.8608
+          ]
+        },
+        "last step": {
+          "hits": 0,
+          "n": 222,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.017
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 181,
+              "only_baseline": 0,
+              "p_value": 6.5e-55
+            }
+          }
+        },
+        "first step after the opening one": {
+          "hits": 0,
+          "n": 222,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.017
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 181,
+              "only_baseline": 0,
+              "p_value": 6.5e-55
+            }
+          }
+        },
+        "first step with an error word": {
+          "hits": 0,
+          "n": 222,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.017
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 181,
+              "only_baseline": 0,
+              "p_value": 6.5e-55
+            }
+          }
+        },
+        "first call that changed something": {
+          "hits": 185,
+          "n": 222,
+          "share": 0.8333,
+          "ci95": [
+            0.7787,
+            0.8766
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 0,
+              "only_baseline": 4,
+              "p_value": 0.12
+            }
+          }
+        },
+        "last call that changed something": {
+          "hits": 149,
+          "n": 222,
+          "share": 0.6712,
+          "ci95": [
+            0.6069,
+            0.7296
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 56,
+              "only_baseline": 24,
+              "p_value": 0.00045
+            }
+          }
+        },
+        "random": {
+          "n": 222,
+          "share": 0.07932
+        },
+        "random call that changed something": {
+          "n": 222,
+          "share": 0.754054
+        }
+      },
+      "step_when_several_calls_changed_something": {
+        "brillQ Culprit": {
+          "hits": 56,
+          "n": 95,
+          "share": 0.5895,
+          "ci95": [
+            0.489,
+            0.683
+          ]
+        },
+        "last step": {
+          "hits": 0,
+          "n": 95,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0389
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 56,
+              "only_baseline": 0,
+              "p_value": 2.8e-17
+            }
+          }
+        },
+        "first step after the opening one": {
+          "hits": 0,
+          "n": 95,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0389
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 56,
+              "only_baseline": 0,
+              "p_value": 2.8e-17
+            }
+          }
+        },
+        "first step with an error word": {
+          "hits": 0,
+          "n": 95,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0389
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 56,
+              "only_baseline": 0,
+              "p_value": 2.8e-17
+            }
+          }
+        },
+        "first call that changed something": {
+          "hits": 58,
+          "n": 95,
+          "share": 0.6105,
+          "ci95": [
+            0.51,
+            0.7025
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 0,
+              "only_baseline": 2,
+              "p_value": 0.5
+            }
+          }
+        },
+        "last call that changed something": {
+          "hits": 22,
+          "n": 95,
+          "share": 0.2316,
+          "ci95": [
+            0.1582,
+            0.3258
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 56,
+              "only_baseline": 22,
+              "p_value": 0.00015
+            }
+          }
+        },
+        "random call that changed something": {
+          "n": 95,
+          "share": 0.425263
+        }
+      },
+      "step_by_confidence": {
+        "high": {
+          "hits": 0,
+          "n": 0,
+          "share": null,
+          "ci95": [
+            0.0,
+            1.0
+          ]
+        },
+        "medium": {
+          "hits": 0,
+          "n": 6,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.3903
+          ]
+        },
+        "low": {
+          "hits": 181,
+          "n": 216,
+          "share": 0.838,
+          "ci95": [
+            0.783,
+            0.8811
+          ]
+        },
+        "Decisive step": {
+          "hits": 0,
+          "n": 6,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.3903
+          ]
+        },
+        "Possible cause": {
+          "hits": 181,
+          "n": 216,
+          "share": 0.838,
+          "ci95": [
+            0.783,
+            0.8811
+          ]
+        }
+      },
+      "called_decisive_in_failed_runs": {
+        "hits": 12,
+        "n": 332,
+        "share": 0.0361,
+        "ci95": [
+          0.0208,
+          0.0621
+        ]
+      },
+      "called_decisive_in_successful_runs": {
+        "hits": 8,
+        "n": 268,
+        "share": 0.0299,
+        "ci95": [
+          0.0152,
+          0.0578
+        ]
+      }
+    },
+    "tau2-bench": {
+      "runs": 267,
+      "failed_runs": 369,
+      "successful_runs": 431,
+      "step": {
+        "brillQ Culprit": {
+          "hits": 222,
+          "n": 267,
+          "share": 0.8315,
+          "ci95": [
+            0.7819,
+            0.8716
+          ]
+        },
+        "last step": {
+          "hits": 0,
+          "n": 267,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0142
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 222,
+              "only_baseline": 0,
+              "p_value": 3e-67
+            }
+          }
+        },
+        "first step after the opening one": {
+          "hits": 0,
+          "n": 267,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0142
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 222,
+              "only_baseline": 0,
+              "p_value": 3e-67
+            }
+          }
+        },
+        "first step with an error word": {
+          "hits": 3,
+          "n": 267,
+          "share": 0.0112,
+          "ci95": [
+            0.0038,
+            0.0325
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 219,
+              "only_baseline": 0,
+              "p_value": 2.4e-66
+            }
+          }
+        },
+        "first call that changed something": {
+          "hits": 233,
+          "n": 267,
+          "share": 0.8727,
+          "ci95": [
+            0.8273,
+            0.9074
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 0,
+              "only_baseline": 11,
+              "p_value": 0.00098
+            }
+          }
+        },
+        "last call that changed something": {
+          "hits": 179,
+          "n": 267,
+          "share": 0.6704,
+          "ci95": [
+            0.612,
+            0.724
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 69,
+              "only_baseline": 26,
+              "p_value": 1.2e-05
+            }
+          }
+        },
+        "random": {
+          "n": 267,
+          "share": 0.083146
+        },
+        "random call that changed something": {
+          "n": 267,
+          "share": 0.772481
+        }
+      },
+      "step_when_several_calls_changed_something": {
+        "brillQ Culprit": {
+          "hits": 69,
+          "n": 111,
+          "share": 0.6216,
+          "ci95": [
+            0.5288,
+            0.7063
+          ]
+        },
+        "last step": {
+          "hits": 0,
+          "n": 111,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0335
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 69,
+              "only_baseline": 0,
+              "p_value": 3.4e-21
+            }
+          }
+        },
+        "first step after the opening one": {
+          "hits": 0,
+          "n": 111,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.0335
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 69,
+              "only_baseline": 0,
+              "p_value": 3.4e-21
+            }
+          }
+        },
+        "first step with an error word": {
+          "hits": 3,
+          "n": 111,
+          "share": 0.027,
+          "ci95": [
+            0.0092,
+            0.0765
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 66,
+              "only_baseline": 0,
+              "p_value": 2.7e-20
+            }
+          }
+        },
+        "first call that changed something": {
+          "hits": 77,
+          "n": 111,
+          "share": 0.6937,
+          "ci95": [
+            0.6027,
+            0.7718
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 0,
+              "only_baseline": 8,
+              "p_value": 0.0078
+            }
+          }
+        },
+        "last call that changed something": {
+          "hits": 23,
+          "n": 111,
+          "share": 0.2072,
+          "ci95": [
+            0.1422,
+            0.2918
+          ],
+          "against": {
+            "brillQ Culprit": {
+              "only_culprit": 69,
+              "only_baseline": 23,
+              "p_value": 1.7e-06
+            }
+          }
+        },
+        "random call that changed something": {
+          "n": 111,
+          "share": 0.452724
+        }
+      },
+      "step_by_confidence": {
+        "high": {
+          "hits": 0,
+          "n": 3,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.5615
+          ]
+        },
+        "medium": {
+          "hits": 0,
+          "n": 10,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.2775
+          ]
+        },
+        "low": {
+          "hits": 222,
+          "n": 254,
+          "share": 0.874,
+          "ci95": [
+            0.8276,
+            0.9093
+          ]
+        },
+        "Decisive step": {
+          "hits": 0,
+          "n": 13,
+          "share": 0.0,
+          "ci95": [
+            0.0,
+            0.2281
+          ]
+        },
+        "Possible cause": {
+          "hits": 222,
+          "n": 254,
+          "share": 0.874,
+          "ci95": [
+            0.8276,
+            0.9093
+          ]
+        }
+      },
+      "called_decisive_in_failed_runs": {
+        "hits": 17,
+        "n": 369,
+        "share": 0.0461,
+        "ci95": [
+          0.029,
+          0.0725
+        ]
+      },
+      "called_decisive_in_successful_runs": {
+        "hits": 10,
+        "n": 431,
+        "share": 0.0232,
+        "ci95": [
+          0.0127,
+          0.0422
+        ]
+      }
+    }
+  },
   "agentrx_customer_service": {
     "runs": 29,
     "root_cause_is_the_customer": 8,
-    "runs_without_evidence": 11,
-    "verdicts_on_a_think_tool_that_returns_nothing": 8,
+    "runs_without_evidence": 15,
+    "verdicts_on_a_think_tool_that_returns_nothing": 0,
     "step": {
       "brillQ Culprit": {
-        "hits": 1,
+        "hits": 11,
         "n": 29,
-        "share": 0.0345,
+        "share": 0.3793,
         "ci95": [
-          0.0061,
-          0.1718
+          0.2269,
+          0.56
         ]
       },
       "last step": {
@@ -1079,9 +1997,9 @@
         ],
         "against": {
           "brillQ Culprit": {
-            "only_culprit": 1,
-            "only_baseline": 3,
-            "p_value": 0.62
+            "only_culprit": 10,
+            "only_baseline": 2,
+            "p_value": 0.039
           }
         }
       },
@@ -1095,9 +2013,9 @@
         ],
         "against": {
           "brillQ Culprit": {
-            "only_culprit": 1,
+            "only_culprit": 11,
             "only_baseline": 0,
-            "p_value": 1.0
+            "p_value": 0.00098
           }
         }
       },
@@ -1111,9 +2029,9 @@
         ],
         "against": {
           "brillQ Culprit": {
-            "only_culprit": 0,
+            "only_culprit": 10,
             "only_baseline": 4,
-            "p_value": 0.12
+            "p_value": 0.18
           }
         }
       },
@@ -1124,12 +2042,12 @@
     },
     "step_when_the_agent_is_the_cause": {
       "brillQ Culprit": {
-        "hits": 1,
+        "hits": 11,
         "n": 21,
-        "share": 0.0476,
+        "share": 0.5238,
         "ci95": [
-          0.0085,
-          0.2267
+          0.3237,
+          0.7166
         ]
       },
       "last step": {
@@ -1142,9 +2060,9 @@
         ],
         "against": {
           "brillQ Culprit": {
-            "only_culprit": 1,
-            "only_baseline": 3,
-            "p_value": 0.62
+            "only_culprit": 10,
+            "only_baseline": 2,
+            "p_value": 0.039
           }
         }
       },
@@ -1158,9 +2076,9 @@
         ],
         "against": {
           "brillQ Culprit": {
-            "only_culprit": 1,
+            "only_culprit": 11,
             "only_baseline": 0,
-            "p_value": 1.0
+            "p_value": 0.00098
           }
         }
       },
@@ -1174,9 +2092,9 @@
         ],
         "against": {
           "brillQ Culprit": {
-            "only_culprit": 0,
+            "only_culprit": 10,
             "only_baseline": 4,
-            "p_value": 0.12
+            "p_value": 0.18
           }
         }
       },
@@ -1185,21 +2103,86 @@
         "share": 0.058365
       }
     },
+    "step_with_the_expected_calls": {
+      "hits": 12,
+      "n": 29,
+      "share": 0.4138,
+      "ci95": [
+        0.2551,
+        0.5926
+      ]
+    },
+    "step_with_the_expected_calls_when_the_agent_is_the_cause": {
+      "hits": 12,
+      "n": 21,
+      "share": 0.5714,
+      "ci95": [
+        0.3655,
+        0.7553
+      ]
+    },
+    "step_by_confidence": {
+      "high": {
+        "hits": 6,
+        "n": 7,
+        "share": 0.8571,
+        "ci95": [
+          0.4869,
+          0.9743
+        ]
+      },
+      "medium": {
+        "hits": 0,
+        "n": 0,
+        "share": null,
+        "ci95": [
+          0.0,
+          1.0
+        ]
+      },
+      "low": {
+        "hits": 5,
+        "n": 22,
+        "share": 0.2273,
+        "ci95": [
+          0.1012,
+          0.4344
+        ]
+      },
+      "Decisive step": {
+        "hits": 6,
+        "n": 7,
+        "share": 0.8571,
+        "ci95": [
+          0.4869,
+          0.9743
+        ]
+      },
+      "Possible cause": {
+        "hits": 5,
+        "n": 22,
+        "share": 0.2273,
+        "ci95": [
+          0.1012,
+          0.4344
+        ]
+      }
+    },
     "found_by_category": {
       "Underspecified User Intent": {
         "hits": 0,
         "n": 8
       },
       "Misinterpretation of Tool Output": {
-        "hits": 0,
+        "hits": 3,
         "n": 7
       },
       "Intent Plan Misalignment": {
-        "hits": 0,
+        "hits": 5,
         "n": 7
       },
       "Instruction Adherence Failure": {
-        "hits": 0,
+        "hits": 1,
         "n": 3
       },
       "Intent Not Supported": {
@@ -1207,7 +2190,7 @@
         "n": 2
       },
       "Invalid Invocation": {
-        "hits": 0,
+        "hits": 1,
         "n": 1
       },
       "System Failure": {
@@ -1257,12 +2240,12 @@
     "culprit_on_the_held_out_runs": {
       "runs": 19,
       "step_by_the_labels_of_who_and_when": {
-        "hits": 3,
+        "hits": 2,
         "n": 19,
-        "share": 0.1579,
+        "share": 0.1053,
         "ci95": [
-          0.0552,
-          0.3757
+          0.0294,
+          0.3139
         ]
       },
       "step_by_the_labels_of_agentrx": {

@@ -45,11 +45,15 @@ def share(hits: int, cases: int) -> tuple[float, float, float]:
 NAME = "Culprit"
 TEAMS = RESULTS["who_and_when_held_out"]["Algorithm-Generated"]["step"]
 RESEARCH = RESULTS["trail"]["GAIA"]["named_step_has_a_marked_error"]
-SERVICE = RESULTS["agentrx_customer_service"]["step"]
+AIRLINE = [part["step"] for part in RESULTS["wrong_decisions_airline"].values()]
+SERVICE = RESULTS["agentrx_customer_service"]
+TRUST = [RESULTS["trail"][system]["marked_error_by_confidence"] for system in ("GAIA", "SWE Bench")]
 
 
-def found(rows: dict[str, dict[str, int]], name: str) -> tuple[float, float, float]:
-    return share(rows[name]["hits"], rows[name]["n"])
+def found(rows: dict[str, dict[str, int]] | list[dict[str, dict[str, int]]], name: str) -> tuple[float, float, float]:
+    """The share for one name, over several tables when there are several."""
+    tables = rows if isinstance(rows, list) else [rows]
+    return share(sum(table[name]["hits"] for table in tables), sum(table[name]["n"] for table in tables))
 
 
 GROUPS = [
@@ -62,17 +66,25 @@ GROUPS = [
         Bar("brillQ Culprit", *found(RESEARCH, "brillQ Culprit")),
         Bar("the first step of the agent", *found(RESEARCH, "first step after the opening one"), own=False),
     ]),
-    Group("The root cause in customer service", "29 runs; what went wrong rarely shows in the log", [
-        Bar("brillQ Culprit", *found(SERVICE, "brillQ Culprit")),
-        Bar("the first step with an error word", *found(SERVICE, "first step with an error word"), own=False),
+    Group("A step in which experts marked an error, by verdict", "144 runs", [
+        Bar("it says: Decisive step", *found(TRUST, "Decisive step")),
+        Bar("it says: Possible cause", *found(TRUST, "Possible cause")),
+    ]),
+    Group("The wrong decision that worked", "489 failed runs in an airline; the wrong change went through", [
+        Bar("brillQ Culprit", *found(AIRLINE, "brillQ Culprit")),
+        Bar("the first call that changed something", *found(AIRLINE, "first call that changed something"), own=False),
+    ]),
+    Group("The root cause in customer service", "29 failed runs in a shop, known when the rules were written", [
+        Bar("brillQ Culprit", *found(SERVICE["step"], "brillQ Culprit")),
+        Bar("the first step with an error word", *found(SERVICE["step"], "first step with an error word"), own=False),
     ]),
 ]
 MARKED = f"{GROUPS[0].bars[1].percent:.0f} of 100 runs"
 VERDICT = f"In {MARKED} it names the step that experts marked."
 WHOSE = f"Without a model and without knowing the right answer. The best simple rule names it in {GROUPS[0].bars[2].percent:.0f}."
 WEAK = "Missed:"
-MISSED = "wrong decisions that work. A whole order is cancelled instead of one item, and the log looks fine."
-SOURCE = "Data and labels: Who&When (ICML 2025), TRAIL, AgentRx. Measured by brillQ."
+MISSED = "what a browsing agent overlooked or misread. In such teams a simple rule does as well."
+SOURCE = "Data and labels: Who&When (ICML 2025), TRAIL, tau-bench, tau2-bench, AgentRx. Measured by brillQ."
 
 
 def _bar(stage: Stage, bar: Bar, left: float, full: float, y: float, at: float) -> None:

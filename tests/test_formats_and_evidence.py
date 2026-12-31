@@ -20,6 +20,7 @@ from brillq_culprit import (
     shortlist,
     step_by_step,
 )
+from brillq_culprit.attribute import PRIORS
 from brillq_culprit.cli import main
 from brillq_culprit.signals import numbers
 from brillq_culprit.trace import Trace
@@ -29,7 +30,7 @@ from brillq_culprit.whowhen import load as load_cases
 
 
 def kinds(trace, truth=None):
-    return {(s.step, s.kind) for s in find(trace, truth) if s.kind != "first-contribution"}
+    return {(s.step, s.kind) for s in find(trace, truth) if s.kind not in PRIORS}
 
 
 def chat(*pairs):
@@ -240,7 +241,7 @@ def test_otlp_tool_agents_overlapping_calls_failed_model_call_and_parent_loop():
 @pytest.mark.parametrize("output", [
     "exitcode: 0 (execution succeeded)\nCode output: \n50.3", "Found 120 results", "Mean squared error: 0.031",
     "All countries with the exception of Malta", "Standard error: 0.5", '{"error": null, "value": 7}',
-    "error: 0", "Error: none"])
+    "error: 0", "Error: none", "error: no", "error: no, all is well"])
 def test_successful_output_is_not_a_failure(output):
     assert kinds(chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", output))) == set()
 
@@ -248,7 +249,8 @@ def test_successful_output_is_not_a_failure(output):
 @pytest.mark.parametrize("output,kind", [
     ("exitcode: 0 (execution succeeded)\nCode output: \n", "empty-result"), ("Code output: []", "empty-result"),
     ("", "empty-result"), ("Found 0 results", "empty-result"), ('{"error": "unknown city"}', "execution-failure"),
-    ("ValueError: math domain error", "execution-failure"), ("java.lang.Exception: x", "execution-failure")])
+    ("ValueError: math domain error", "execution-failure"), ("java.lang.Exception: x", "execution-failure"),
+    ("Error: no such address", "execution-failure")])
 def test_failed_and_empty_output(output, kind):
     assert kinds(chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", output))) == {(1, kind)}
 
@@ -284,15 +286,17 @@ def test_saying_that_the_task_is_not_done_does_not_ignore_a_failure():
         assert after(text) == {(1, "execution-failure")}
 
 
-def test_without_evidence_the_step_is_called_a_guess():
+def test_without_evidence_the_step_is_called_a_possible_cause():
     trace = chat(("user", "Book a table"), ("Planner", "I will ask the caller."), ("Caller", "The table is booked."))
     result = attribute(trace)
     assert (result.step, result.agent, result.method) == (1, "Planner", "fallback")
     assert result.reason == "no evidence of failure in the trace; first contribution of Planner"
-    assert result.to_text(trace).startswith("Best guess: 1 (Planner)") and "Share of evidence" not in result.to_text(trace)
-    assert "only a guess" in draw(result, trace).svg("light") and "was lost" not in draw(result, trace).svg("light")
+    assert result.to_text(trace).startswith("Possible cause: 1 (Planner)") and "Share of evidence" not in result.to_text(trace)
+    picture = draw(result, trace).svg("light")
+    assert "Nothing in the log shows a mistake." in picture and "was lost" not in picture and "builds on the mistake" not in picture
     failed = chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", "Error: x"))
-    assert attribute(failed).to_text(failed).startswith("Decisive step: 1 (Coder)")
+    assert attribute(failed).to_text(failed).startswith("Possible cause: 1 (Coder)")
+    assert "The evidence is weak." in draw(attribute(failed), failed).svg("light")
 
 
 def test_an_ignored_failure_names_the_last_tool_result_however_far_back_it_is():

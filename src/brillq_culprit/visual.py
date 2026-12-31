@@ -9,7 +9,17 @@ from .attribute import Attribution
 from .trace import Trace
 
 _KINDS = {"unsupported-values": "values nobody had measured", "assumption": "goes on with an assumption",
-          "execution-failure": "the call failed"}
+          "execution-failure": "the call failed", "empty-result": "the call found nothing", "ignored-failure": "treats a failure as done",
+          "cannot-access": "cannot get the information", "wrong-value-origin": "the wrong value starts here",
+          "correct-value-lost": "the right value was at hand", "locked-out": "after this, the way was closed",
+          "already-so": "asks for what is there already", "objection": "the user objects to this", "miscount": "more than the tools list",
+          "not-available": "uses what is not available", "unexpected-call": "not the call that was expected",
+          "missing-call": "the expected call is missing", "first-change": "the first change", "hand-over": "passed on to a person",
+          "first-contribution": "its first contribution"}
+
+
+def _has_evidence(result: Attribution) -> bool:
+    return any(candidate.evidence for candidate in result.candidates)
 
 
 def draw(result: Attribution, trace: Trace) -> Stage:
@@ -20,8 +30,9 @@ def draw(result: Attribution, trace: Trace) -> Stage:
         verdict, marked, under = "No responsible step found.", "", result.reason
     else:
         marked = f"Step {decisive}, {fit(result.agent or '', 420, 38)}"
-        verdict = f"{marked}: " + ("only a guess, nothing in the log shows a mistake." if result.method == "fallback"
-                                   else "this is where the run was lost.")
+        verdict = f"{marked}: " + ("this is where the run was lost." if result.confidence != "low"
+                                   else "a possible cause. Nothing in the log shows a mistake." if result.method == "fallback"
+                                   else "a possible cause. The evidence is weak.")
         under = result.reason
     lanes = list(dict.fromkeys(s.agent for s in steps))
     if len(lanes) > 7:
@@ -71,7 +82,7 @@ def draw(result: Attribution, trace: Trace) -> Stage:
     base = bottom + 122
     if scores:
         strongest = max(scores.values()) or 1.0
-        stage.text(60, base - 8, "evidence", 16, colour="soft", at=1.2)
+        stage.text(60, base - 8, "evidence" if _has_evidence(result) else "usual places", 16, colour="soft", at=1.2)
         stage.line((left - 10, base), (right + 14, base), "ink", 1.6, 1.2)
         wide = max(4.0, min(30.0, (right - left) / len(steps) * 0.5))
         for index, score in scores.items():
@@ -98,15 +109,18 @@ def draw(result: Attribution, trace: Trace) -> Stage:
         side, line = min([(1, y - radius - 12), (-1, y - radius - 12), (1, y + radius + 28), (-1, y + radius + 28)], key=crowd)
         stage.note(x + side * (radius + 30), line, words, 27, "red", 2.3, anchor="start" if side > 0 else "end")
         if decisive < len(steps) - 1:
-            half = text_width("everything after it builds on the mistake", 25, "hand") / 2
-            stage.note(min(right - half, (across(decisive + 1) + right) / 2), bottom + 50, "everything after it builds on the mistake", 25, "red", 2.7, -1.5, "middle")
+            follows = "everything after it builds on the mistake" if result.confidence != "low" else "what follows may build on it"
+            half = text_width(follows, 25, "hand") / 2
+            stage.note(min(right - half, (across(decisive + 1) + right) / 2), bottom + 50, follows, 25, "red", 2.7, -1.5, "middle")
     return stage
 
 
 def report(result: Attribution, trace: Trace) -> str:
     """The HTML report: the picture, the ranked candidates with their evidence and the whole run."""
     facts: list[tuple[str, object]] = [(result.label, "none" if result.step is None else result.step),
-                                       ("Agent", result.agent or "none"), ("Steps in the run", len(trace)),
+                                       ("Agent", result.agent or "none"),
+                                       ("Confidence", "none" if result.step is None else f"{result.confidence}: {result.why_so_sure()}"),
+                                       ("Steps in the run", len(trace)),
                                        ("Agents", len(trace.agents())), ("Method", result.method)]
     ranked = []
     for candidate in result.candidates:
@@ -116,7 +130,8 @@ def report(result: Attribution, trace: Trace) -> str:
     if trace.question:
         sections.append(section("The task", f"<p>{cell(trace.question)}</p>"))
     if ranked:
-        sections.append(section("Evidence, strongest first", grid(["Step", "Agent", "Score", "Why"], ranked)))
+        title = "Evidence, strongest first" if _has_evidence(result) else "The usual places, likeliest first"
+        sections.append(section(title, grid(["Step", "Agent", "Score", "Why"], ranked)))
     if result.agent_shares:
         shares = sorted(result.agent_shares.items(), key=lambda kv: -kv[1])
         sections.append(section("Share of the evidence", grid(["Agent", "Share"], [[cell(a), cell(f"{v:.0%}")] for a, v in shares])))

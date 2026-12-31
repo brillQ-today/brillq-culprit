@@ -35,8 +35,12 @@
     <td width="50%" valign="top"><b>🔎 Evidence from the log itself</b><br>Failed calls, assumptions, invented data, values from nowhere, failures reported as success.</td>
   </tr>
   <tr>
+    <td width="50%" valign="top"><b>🧭 Says how sure it is</b><br>High, medium or low, with the reason. Without enough evidence the verdict reads "Possible cause", not "Decisive step".</td>
+    <td width="50%" valign="top"><b>🧩 Wrong decisions that work</b><br>The call succeeded and closed the way for the next one, the customer objects, or it was not the call that solves the task.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><b>🆓 No model needed</b><br>No API key, no cost, the same answer every time. A model judge can be added for subtle mistakes.</td>
-    <td width="50%" valign="top"><b>📏 Measured against experts</b><br>Compared with the marks of people on three public collections of failed runs, weak spots included.</td>
+    <td width="50%" valign="top"><b>📏 Measured against experts</b><br>Compared with the marks of people and with the calls that benchmarks expect, on five public collections, weak spots included.</td>
   </tr>
 </table>
 
@@ -80,10 +84,12 @@ brillq-culprit demo --report demo.html
 |---|:---:|:---:|:---:|
 | Looks for the first mistake, not the last visible one | with patience | sometimes | ✅, [measured](#-measured-on-data-made-by-others) |
 | Every verdict points at its evidence | — | — | ✅ |
+| Says how sure it is, by a rule you can check | — | — | ✅ |
+| Compares the run with the calls that solve the task | by hand | when they are in the prompt | ✅ `--expected-calls` |
 | Same answer every time | — | — | ✅ |
 | Cost per run | your time | tokens for the whole log | none |
 | Log stays on your machine | ✅ | only with a local model | ✅ |
-| Mistakes that leave no trace in the text | ✅ | sometimes | with a model judge |
+| Mistakes that leave no trace in the text | ✅ | sometimes | with the expected calls or a model judge |
 
 ## 📏 Measured on data made by others
 
@@ -92,14 +98,16 @@ brillq-culprit demo --report demo.html
     <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/measured-phone-dark.svg">
     <source media="(max-width: 700px)" srcset="docs/measured-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/measured-dark.svg">
-    <img src="docs/measured-light.svg" alt="In 42 of 100 runs it names the step that experts marked. The decisive step, as experts marked it (65 failed runs of automatically built teams): brillQ Culprit, right answer known 47.7%, brillQ Culprit 41.5%, the first step with an error word 26.2%. A step in which experts marked an error (114 runs on research questions): brillQ Culprit 50.0%, the first step of the agent 35.1%. The root cause in customer service (29 runs; what went wrong rarely shows in the log): brillQ Culprit 3.4%, the first step with an error word 17.2%. Missed: wrong decisions that work. A whole order is cancelled instead of one item, and the log looks fine." width="100%">
+    <img src="docs/measured-light.svg" alt="In 42 of 100 runs it names the step that experts marked. The decisive step, as experts marked it (65 failed runs of automatically built teams): brillQ Culprit, right answer known 49.2%, brillQ Culprit 41.5%, the first step with an error word 26.2%. A step in which experts marked an error (114 runs on research questions): brillQ Culprit 48.2%, the first step of the agent 35.1%. A step in which experts marked an error, by verdict (144 runs): it says: Decisive step 78.0%, it says: Possible cause 40.8%. The wrong decision that worked (489 failed runs in an airline; the wrong change went through): brillQ Culprit 82.4%, the first call that changed something 85.5%. The root cause in customer service (29 failed runs in a shop, known when the rules were written): brillQ Culprit 37.9%, the first step with an error word 17.2%. Missed: what a browsing agent overlooked or misread. In such teams a simple rule does as well." width="100%">
   </picture>
 </p>
 
-Three research groups published failed runs of agents and had people mark what went wrong: [Who&When](https://github.com/mingyin1/Agents_Failure_Attribution), [TRAIL](https://github.com/patronus-ai/trail-benchmark) and [AgentRx](https://github.com/microsoft/AgentRx). brillQ Culprit read the same logs, without a model and without tuning on the runs that these figures come from.
+Research groups published failed runs of agents and had people mark what went wrong: [Who&When](https://github.com/mingyin1/Agents_Failure_Attribution), [TRAIL](https://github.com/patronus-ai/trail-benchmark) and [AgentRx](https://github.com/microsoft/AgentRx). For the airline runs of [tau-bench](https://github.com/sierra-research/tau-bench) and [tau2-bench](https://github.com/sierra-research/tau2-bench) it is known which calls solve the task. brillQ Culprit read the same logs, without a model. Its rules were written on other runs; only those of AgentRx were known.
 
-- **Mistakes that leave a trace are found.** In automatically built teams it names the decisive step in 41.5% of the runs, and in 47.7% when it knows the right answer. The best simple rule reaches 26.2%. On research questions the step it names has a marked error in 50.0% of the runs, against 35.1%.
-- **Wrong decisions that work are missed.** An agent cancels a whole order instead of one item, every call succeeds, and the log looks fine. On such customer service runs, and on those of Magentic-One, a simple rule does as well or better. For these there are the [model judges](#-in-python).
+- **Mistakes that leave a trace are found.** In automatically built teams it names the decisive step in 41.5% of the runs, and in 49.2% when it knows the right answer. The best simple rule reaches 26.2%. On research questions the step it names has a marked error in 48.2% of the runs, against 35.1%.
+- **The word tells how far to trust it.** On the runs of TRAIL a "Decisive step" has a marked error in 78.0% of the cases, a "Possible cause" in 40.8%.
+- **Wrong decisions that work are pointed at, rarely proven.** An agent changes the wrong booking, and the call succeeds. In 82.4% of 489 such runs Culprit names that call. It is mostly the usual place: the first call that changes something is the wrong one in 85.5%. So the verdict stays a "Possible cause" until the log proves it.
+- **What a browsing agent misread is missed.** On the runs of Magentic-One it names the marked step in 8.0%, and a simple rule in 16.0%. For these there are the [model judges](#-in-python).
 - **People do not agree either.** Two groups marked the same 44 runs and chose the same step in 36% of them. More in [validation/README.md](validation/README.md).
 
 brillQ ran the measurement; the data and the labels are the work of others. [GitHub repeats it](https://github.com/brillQ-today/brillq-culprit/actions/workflows/validation.yml) after every change of the code, and so can you: `python validation/run.py --check`. If you try the library on data of your own, [tell us what came out](https://github.com/brillQ-today/brillq-culprit/issues/new?template=2-measurement.yml), good or bad.
@@ -108,7 +116,7 @@ brillQ ran the measurement; the data and the labels are the work of others. [Git
 
 When a team of AI agents gets a task wrong, the last step is rarely the guilty one. One agent could not reach a source and quietly assumed the numbers, another computed correctly on them, and a third checked the arithmetic and approved. Fixing the agent that looks guilty changes nothing, and reading long logs to find the real first mistake is slow.
 
-brillQ Culprit reads the log of a failed run and points at the decisive step: the earliest one after which the task could no longer succeed, and the agent responsible for it. It collects evidence from the log itself (failed tool calls, assumptions, made-up data, values no earlier step produced, failures reported as success) and ranks the candidates. No model is needed; an optional model judge can add what no rule can see.
+brillQ Culprit reads the log of a failed run and points at the decisive step: the earliest one after which the task could no longer succeed, and the agent responsible for it. It collects evidence from the log itself (failed tool calls, assumptions, made-up data, values no earlier step produced, failures reported as success), ranks the candidates and says how sure it is. When the evidence is too thin, it speaks of a possible cause. No model is needed; an optional model judge can add what no rule can see.
 
 Use it on any failed run of a multi-agent system, from chat logs, message lists or OpenTelemetry traces.
 
@@ -117,7 +125,10 @@ Use it on any failed run of a multi-agent system, from chat logs, message lists 
 What the analysis gives:
 
 - 🔎 **Evidence** from the log itself, each item pointing at the step responsible for it: failed and empty tool calls (blamed on the step that made the call), agents proceeding on assumptions, simulated or placeholder data, values stated that no earlier step or tool produced, failures treated as success, repeated actions, the system's own reports of no progress, and, when the correct answer is known, where the wrong final value first appeared and where a correct value was available but not used.
+- 🧩 **Wrong decisions that work**, found by comparing what an agent does with the records its tools returned and with what follows: a change after which a later call is refused, a change the user objects to, a call that asks for what is there already or uses what is not available, more options than the tools listed. With `--expected-calls` the first call that was not to be made is named, with the argument that differs, or the call that is missing.
 - ⚖️ **A verdict**: the earliest step with strong evidence, the responsible agent, the ranked alternatives and each agent's share of the evidence.
+- 🧭 **How sure it is**: "high" when two kinds of evidence agree or the log itself proves the mistake, "medium" for one kind that reaches the threshold, "low" below it. Then the verdict is called a "Possible cause", and when nothing in the log shows a mistake, it says so and names the usual place.
+- 🤫 **Tools that return nothing by design**: an empty answer of `think`, `send_email` or `browser_click` is no failure. Further tools can be named with `--silent-tool`.
 - 🧑‍⚖️ **Model judges**, for mistakes no rule can see (the wrong link clicked, the wrong plan): `shortlist` asks a model to choose among the steps the evidence points at, and `all_at_once`, `step_by_step` and `binary_search` follow the protocols of the Who&When study. A judge is any function from prompt to text, so any provider or local model works.
 - 🔁 **Confirmation by replay**: if you can rerun the system with one step corrected, `confirm` checks the candidates until a correction makes the task succeed.
 - 📊 **Measurement**: a harness for the [Who&When benchmark](https://github.com/mingyin1/Agents_Failure_Attribution) with a fixed development and held-out split, random and positional baselines, and the same measures as the paper.
@@ -141,6 +152,7 @@ Run `brillq-culprit` without arguments for an overview and `brillq-culprit --hel
 ```text
 $ brillq-culprit analyze examples/rainfall-run.json
 Decisive step: 3 (DataResearcher)
+Confidence: high, 2 kinds of evidence agree
 Why: proceeds on an assumption ("Let's assume"); states values no earlier step or tool
      produced (38, 31, 35, 33)
 Step 3: The search tool is not available, so I cannot access the weather service. Let's
@@ -157,6 +169,20 @@ Share of evidence by agent: DataResearcher 87%, Analyst 7%, Checker 7%
 
 Add `--expected "54.2"` when the correct answer is known, `--markdown` for a report and `--json` for the full result.
 
+When you know which calls solve the task, from a test or a run that went well, give them in a file. The run is then compared with them:
+
+```text
+$ cat calls.json
+[{"name": "cancel_order", "arguments": {"order_id": "W1", "item": "hose"}}]
+
+$ brillq-culprit analyze run.json --expected-calls calls.json
+Decisive step: 3 (assistant)
+Confidence: high, the log itself proves it
+Why: item is all, expected hose
+```
+
+Name tools that return nothing when all is well with `--silent-tool audit_log`. A `*` stands for any characters, and the option can be repeated.
+
 ## 🐍 In Python
 
 ```python
@@ -164,7 +190,7 @@ from brillq_culprit import load, attribute, shortlist
 
 trace = load("run.json")                      # or from_messages(...), from_otlp(...)
 result = attribute(trace, ground_truth=None)  # evidence only, no model calls
-print(result.step, result.agent, result.reason)
+print(result.label, result.step, result.agent, result.confidence, result.reason)
 for candidate in result.candidates[:5]:
     print(candidate.step, candidate.agent, candidate.score, [s.kind for s in candidate.signals])
 
@@ -172,7 +198,11 @@ def judge(prompt: str) -> str:
     return my_model(prompt)                   # any model: hosted API, local model, a person
 
 result = shortlist(trace, judge)              # one model call, two when it rejects every candidate
+result = attribute(trace, expected_calls=[{"name": "cancel_order", "arguments": {"order_id": "W1"}}],
+                   silent_tools=["audit_*"])  # both are optional, for the judges too
 ```
+
+The word of a model is an opinion, not evidence. So a step that a judge names is a "Decisive step" only when the log has evidence for it.
 
 `brillq-culprit analyze run.json --judge mypackage.judges:judge --protocol shortlist` does the same from the command line.
 
@@ -187,7 +217,7 @@ brillq-culprit bench path/to/Who&When --method shortlist --judge mypackage.judge
 
 | All 184 runs, right answer known | Automatically built teams, 126 runs: agent / step | Magentic-One, 58 runs: agent / step |
 |---|---|---|
-| brillQ Culprit, evidence only | 60.3% / 43.7% | 55.2% / 12.1% |
+| brillQ Culprit, evidence only | 63.5% / 46.8% | 56.9% / 12.1% |
 | Best result of a GPT-4o judge in the paper (its Table 1) | 54.3% / 25.5% | 55.2% / 8.8% |
 
 Read this table with care: the evidence rules were designed on one half of these runs. The [figures above](#-measured-on-data-made-by-others) are from the other half. `python bench/run_bench.py path/to/Who&When` writes them to `bench/results.json`.
@@ -198,7 +228,8 @@ Read this table with care: the evidence rules were designed on one half of these
 
 ## ⚠️ Limitations
 
-- Evidence rules read text. They find mistakes that leave marks (errors, assumptions, values from nowhere, loops) and miss wrong decisions that look like ordinary work.
+- Evidence rules read text. They find mistakes that leave marks (errors, assumptions, values from nowhere, loops). A wrong decision that looks like ordinary work is named as a possible cause at best, unless the expected calls are given.
+- What a tool does is read from the verb in its name (`cancel_order` changes something, `get_order` does not). The rules for wrong decisions need tool calls with JSON arguments and results.
 - "Unsupported values" means a number no earlier step or tool produced. Values an agent computed in its head or knows correctly are also reported; read the reason before acting on it.
 - The judge protocols send the log to the model you choose; long logs are cut to about 1,500 characters per step.
 - The measurements cover a handful of agent systems. Logs of others may need `--tool-agent` to name agents that only run tools.

@@ -33,6 +33,17 @@ class Step:
 
 
 @dataclass
+class Signal:
+    """Evidence of a mistake at a step, with a weight and a reason that a person can check."""
+
+    step: int
+    kind: str
+    weight: float
+    reason: str
+    evidence: list[int] = field(default_factory=list)  # steps that show it
+
+
+@dataclass
 class Trace:
     steps: list[Step]
     question: str = ""
@@ -114,7 +125,7 @@ def _calls(message: dict[str, Any], blocks: list[dict[str, Any]]) -> list[tuple[
     """(id, tool, arguments) of every tool call in a message."""
     found = []
     for call in message.get("tool_calls") or []:
-        function = call.get("function") or {}
+        function = call.get("function") or call  # some logs keep the name and the arguments beside the id
         found.append((call.get("id"), function.get("name"), function.get("arguments")))
     if message.get("function_call"):
         found.append((None, message["function_call"].get("name"), message["function_call"].get("arguments")))
@@ -134,8 +145,8 @@ def _results(message: dict[str, Any], blocks: list[dict[str, Any]]) -> list[tupl
     if message.get("type") == "function_call_output":
         return [(str(message.get("call_id") or ""), "tool", _text(message.get("output")), False)]
     if message.get("role") in ("tool", "function"):
-        return [(str(message.get("tool_call_id") or ""), str(message.get("name") or "tool"),
-                 _text(message.get("content")), False)]
+        return [(str(message.get("tool_call_id") or message.get("id") or ""), str(message.get("name") or "tool"),
+                 _text(message.get("content")), bool(message.get("error") or message.get("is_error")))]
     found = []
     for block in blocks:
         if block.get("type") == "tool_result":

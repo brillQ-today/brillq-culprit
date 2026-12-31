@@ -1,0 +1,233 @@
+"""Evidence of wrong decisions that work: every call succeeds, and the task is lost all the same.
+
+It needs tool calls with their names and arguments, as OpenAI, Anthropic and OpenTelemetry logs hold them. What the
+agent does and says is compared with the records that its tools returned, with what the user says next, and, when they
+are known, with the calls that should have been made."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+from .tools import (
+    FLAGS,
+    NAMES,
+    READ,
+    Records,
+    arguments,
+    as_object,
+    changes,
+    hands_over,
+    is_failure,
+    is_silent,
+    values,
+    words,
+)
+from .trace import OUTSIDE, Signal, Step, Trace
+
+STATE = re.compile(r"\b(?:already|no longer|non-\w+|not (?:pending|open|active|editable|modifiable|eligible|allowed)|status|state|locked|closed|"
+                   r"finali[sz]ed|expired|conflict|cannot be \w+|can(?:not|'t) (?:cancel|change|edit|exchange|modify|refund|return|update))\b", re.I)
+OBJECTION = re.compile(r"\bi (?:only|just) (?:wanted|meant|needed)\b|"
+                       r"\b(?:i )?(?:did ?n[o'\u2019]t|never) (?:actually )?(?:ask(?:ed)?|want(?:ed)?|mean(?:t)?|sa(?:y|id)|request(?:ed)?|agree(?:d)?|mention(?:ed)?|approve(?:d)?)\b|"
+                       r"\b(?:that|this|it)(?:'s| is| was) (?:not (?:right|correct|what)|wrong|incorrect|a mistake)\b|\bnot what i\b|"
+                       r"\bwhy (?:did|would|have) you\b|\b(?:undo|revert|reverse) (?:that|this|it)\b|\byou (?:were not|weren'?t) supposed to\b|\byou should(?: not|n'?t) have\b", re.I)
+NUMBERS = {word: n for n, word in enumerate(["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"], 2)}
+COUNTED = re.compile(rf"\b(\d{{1,4}}|{'|'.join(NUMBERS)})[ ]+(?:[\w'-]+[ ]+){{0,2}}?({'|'.join(FLAGS).replace('_', ' ')})\b", re.I)
+
+
+@dataclass
+class Call:
+    """A call that changes something, and what came of it."""
+
+    step: int
+    tool: str
+    arguments: dict[str, Any]
+    answer: int | None = None  # the step with its result
+    failed: bool = False
+
+    def things(self) -> set[str]:
+        """The names of the things the call is about: the values of arguments such as ``order_id``."""
+        return {str(v) for k, v in self.arguments.items() if NAMES.search(k) and isinstance(v, (str, int))}
+
+
+def find_decisions(trace: Trace) -> list[Signal]:
+    """Wrong decisions that show in the log although no call failed because of them."""
+    out: list[Signal] = []
+    records = Records()
+    made: dict[int, Call] = {}  # calls that change something and wait for their result
+    done: dict[str, list[Call]] = {}  # those that worked, by the things they were about
+    last: Call | None = None  # the last one that worked since the user spoke
+    spoken = False
+    for step in trace.steps:
+        i = step.index
+        if trace.is_tool(step):
+            call = made.pop(trace.author_of(i), None)
+            if call is not None:
+                call.answer = i
+                if not is_failure(step):
+                    last = call
+                    for name in call.things():
+                        done.setdefault(name, []).append(call)
+                elif STATE.search(step.content[:400]):
+                    out += _locked_out(call, done, records)
+            records.learn(i, step.content)
+        elif step.agent in OUTSIDE:
+            if step.agent in ("user", "human"):
+                if spoken and last is not None and OBJECTION.search(step.content):
+                    out.append(Signal(last.step, "objection", 2.5, f"the user objects at step {i} to what was done here", [i]))
+                spoken, last = True, None
+        elif step.kind == "tool_call":
+            if changes(step.tool):
+                call = made[i] = Call(i, step.tool or "", arguments(step))
+                out += _against_the_record(call, records)
+        else:
+            out += _miscounted(step, records)
+    return out
+
+
+def _locked_out(refused: Call, done: dict[str, list[Call]], records: Records) -> Iterator[Signal]:
+    """A tool refuses because of the state of a thing, and it was an earlier call that brought it into this state."""
+    for name in sorted(refused.things()):
+        for call in reversed(done.get(name, [])[-20:]):
+            if name in records.latest and records.state(name) == records.state(name, call.answer):
+                continue  # this call did not change its state
+            yield Signal(call.step, "locked-out", 3.0, f"after this call nothing more could be done with {name}: at step "
+                         f"{refused.answer} the tool refused {refused.tool}", [refused.answer or refused.step])
+            return
+
+
+def _against_the_record(call: Call, records: Records) -> Iterator[Signal]:
+    """Calls that ask for what is there already, or that use something the record says cannot be used."""
+    for name in sorted(call.things()):
+        record = records.latest.get(name, {})
+        others = {k: v for k, v in call.arguments.items() if str(v) != name}
+        places = [record, *(v for v in record.values() if isinstance(v, dict))][:50]
+        if len(others) > 1 and all(any(k in place and _plain(place[k]) == _plain(v) for place in places) for k, v in others.items()):
+            yield Signal(call.step, "already-so", 2.5, f"asks for what {name} already has")
+            return
+    for value in dict.fromkeys(values(call.arguments)):
+        if value in records.off and value not in records.on:  # what the user already has is recorded without the mark
+            yield Signal(call.step, "not-available", 1.5, f"uses {value}, which its record marks as not {records.off[value].replace('_', ' ')}")
+            return
+
+
+def _miscounted(step: Step, records: Records) -> Iterator[Signal]:
+    """More things are said to be available than the tools listed. Fewer can be a selection."""
+    for match in COUNTED.finditer(step.content):
+        said = int(match[1]) if match[1].isdigit() else NUMBERS[match[1].lower()]
+        most = records.most.get(match[2].lower().replace(" ", "_"))
+        if most is not None and said > most:
+            yield Signal(step.index, "miscount", 2.5, f"says {match[0]!r}, but the tools list {most} at most")
+            return
+
+
+def usual_places(trace: Trace) -> list[Signal]:
+    """A prior, not evidence: in a run that changes things through tools, the first change is where a wrong decision
+    has most often been made; when nothing was changed, it is the hand-over to a person."""
+    calls = [step for step in trace.steps if step.kind == "tool_call" and trace.acts(step)]
+    failed = {trace.author_of(step.index) for step in trace.steps if trace.is_tool(step) and is_failure(step)}
+    change = next((step for step in calls if changes(step.tool) and step.index not in failed), None)
+    if change is not None:
+        return [Signal(change.index, "first-change", 1.5, "the first call that changed something")]
+    passed = next((step for step in calls if hands_over(step.tool)), None)
+    return [Signal(passed.index, "hand-over", 1.0, "the task was passed on to a person here")] if passed else []
+
+
+# --- the calls that should have been made ------------------------------------------------------------------
+
+
+def expected_call(entry: Any) -> tuple[str, dict[str, Any]]:
+    """(tool, arguments) of an expected call, in the forms that providers and benchmarks use."""
+    if isinstance(entry, dict):
+        function = entry.get("function")
+        inner: dict[str, Any] = function if isinstance(function, dict) else entry
+        given: Any = next((inner[k] for k in ("arguments", "args", "kwargs", "input", "parameters") if inner.get(k) is not None), {})
+        given = as_object(given) if isinstance(given, str) else given
+        if isinstance(inner.get("name"), str) and isinstance(given, dict):
+            return inner["name"], given
+    raise ValueError('an expected call looks like {"name": "cancel_order", "arguments": {"order_id": "A17"}}')
+
+
+def compare(trace: Trace, expected: Iterable[Any]) -> list[Signal]:
+    """The first call that was made although it was not to be made, or the place where an expected one was given up.
+    Calls that only read are left out on both sides."""
+    left = [call for call in map(expected_call, expected) if _counts(call[0])]
+    wanted = list(left)
+    failed = {trace.author_of(s.index) for s in trace.steps if trace.is_tool(s) and is_failure(s)}
+    calls = [Call(s.index, s.tool or "", arguments(s), failed=s.index in failed) for s in trace.steps
+             if s.kind == "tool_call" and trace.acts(s) and _counts(s.tool)]
+    for call in calls:
+        if call.failed:
+            continue
+        match = next((w for w in left if w[0] == call.tool and not _differences(w[1], call.arguments)), None)
+        if match is None:
+            return [Signal(call.step, "unexpected-call", 3.0, _why(trace, call, [w[1] for w in wanted if w[0] == call.tool]))]
+        left.remove(match)
+    if not left:
+        return []
+    tool = left[0][0]
+    tried = [c.step for c in calls if c.tool == tool and c.failed]
+    passed = [c.step for c in calls if hands_over(c.tool)]
+    last = [s.index for s in trace.steps if trace.acts(s)]
+    place, how = ((tried[0], "it was tried here and failed") if tried else (passed[0], "the task was passed on here") if passed
+                  else (last[-1], "the run ended here without it") if last else (None, ""))
+    return [] if place is None else [Signal(place, "missing-call", 2.5, f"the expected call of {tool} was never made; {how}")]
+
+
+def _counts(tool: str | None) -> bool:
+    """Whether a call belongs to the comparison: everything but tools that read, wait or keep notes."""
+    first = next((word for word in words(tool) if word in READ or changes(word)), "")
+    return hands_over(tool) or changes(tool) or not (first in READ or is_silent(tool))
+
+
+def _plain(value: Any) -> Any:
+    """A value for a comparison that does not depend on capitals, spaces around it, or 5 against 5.0 and "5"."""
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value).strip().casefold()
+
+
+def _differences(expected: dict[str, Any], made: dict[str, Any]) -> list[str]:
+    """The arguments whose values differ. Lists may come in another order, but lists of one length move together."""
+    def ordered(given: dict[str, Any]) -> dict[str, Any]:
+        plain = {k: _plain(given.get(k)) for k in expected}
+        by_length: dict[int, list[str]] = {}
+        for k, v in plain.items():
+            if isinstance(v, list) and len(v) > 1:
+                by_length.setdefault(len(v), []).append(k)
+        for keys in by_length.values():
+            rows = sorted(zip(*(plain[k] for k in keys)), key=repr)
+            plain.update({k: [row[n] for row in rows] for n, k in enumerate(keys)})
+        return plain
+    ours, theirs = ordered(expected), ordered(made)
+    return [k for k in expected if ours[k] != theirs[k]]
+
+
+def _why(trace: Trace, call: Call, wanted: list[dict[str, Any]]) -> str:
+    """How the call differs from the closest expected one, and who brought the wrong value in."""
+    if not wanted:
+        return f"{call.tool} was not to be called"
+    closest = min(wanted, key=lambda w: len(_differences(w, call.arguments)))
+    wrong = _differences(closest, call.arguments)
+    if not wrong:
+        return f"{call.tool} was called once too often"
+    shown = "; ".join(f"{k} is {_short(call.arguments.get(k))}, expected {_short(closest[k])}" for k in wrong[:3])
+    right = set(values(closest))
+    strange = next((v for k in wrong for v in values(call.arguments.get(k)) if v not in right and len(v) > 2), None)
+    origin = next((s for s in trace.steps[:call.step] if strange is not None and strange.casefold() in s.content.casefold()), None)
+    if origin is None or trace.is_tool(origin):
+        return shown
+    return f"{shown}; {_short(strange)} was first named by {origin.agent} at step {origin.index}"
+
+
+def _short(value: Any) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= 60 else text[:57] + "..."
