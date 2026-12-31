@@ -2,7 +2,7 @@
 name: brillq-culprit
 description: Find the root cause of a failed multi-agent run with the brillq-culprit command, which names the decisive step and the responsible agent with evidence, then fix that agent. Use when a team of agents (AutoGen, Magentic-One, CrewAI-style, custom) produced a wrong answer or failed a task and the log or trace of the run is available.
 license: Apache-2.0
-compatibility: Requires Python 3.10+ and the brillq-culprit package (pip install git+https://github.com/brillQ824/brillq-culprit). Model-judged protocols need a function that calls a model.
+compatibility: Requires Python 3.10+ and the brillq-culprit package (pip install git+https://github.com/brillQ-today/brillq-culprit). Model-judged protocols need a function that calls a model.
 ---
 
 # Finding why a multi-agent run failed

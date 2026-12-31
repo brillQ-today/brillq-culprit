@@ -4,7 +4,7 @@ brillQ Culprit reads the logs of failed runs, which hold text from web pages, to
 
 ## Report a vulnerability
 
-Please do not open a public issue for it. Write to [hello@brillq.today](mailto:hello@brillq.today?subject=Security%20of%20brillq-culprit), or use **Report a vulnerability** on the [security page](https://github.com/brillQ824/brillq-culprit/security) where GitHub shows that button.
+Please do not open a public issue for it. Write to [hello@brillq.today](mailto:hello@brillq.today?subject=Security%20of%20brillq-culprit), or use **Report a vulnerability** on the [security page](https://github.com/brillQ-today/brillq-culprit/security) where GitHub shows that button.
 
 A good report names the commit or version you used, the smallest input that shows the problem (made-up data, please), what happens, and what an attacker gains by it.
 
@@ -34,7 +34,7 @@ In every brillQ library also: a report page that runs a script or loads somethin
 
 ## Known limits
 
-These follow from how the library works. They are not vulnerabilities, and the [README](README.md) has more of them; ideas for narrowing them are welcome as ordinary [issues](https://github.com/brillQ824/brillq-culprit/issues).
+These follow from how the library works. They are not vulnerabilities, and the [README](README.md) has more of them; ideas for narrowing them are welcome as ordinary [issues](https://github.com/brillQ-today/brillq-culprit/issues).
 
 - **A log can be written to mislead.** An agent, or a page that it read, can plant text that moves the blame. Let a person look before anything happens because of a verdict.
 - **With a judge, the log is part of the judge's prompt**, and instructions in the log can reach the model.
@@ -42,4 +42,4 @@ These follow from how the library works. They are not vulnerabilities, and the [
 
 ## Where the code comes from
 
-Install brillQ Culprit from [this repository](https://github.com/brillQ824/brillq-culprit). A package called `brillq-culprit` in a place that this repository does not link to is not ours.
+Install brillQ Culprit from [this repository](https://github.com/brillQ-today/brillq-culprit). A package called `brillq-culprit` in a place that this repository does not link to is not ours.
