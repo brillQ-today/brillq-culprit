@@ -13,17 +13,21 @@ from dataclasses import dataclass
 from typing import Any
 
 from .tools import (
+    FINISH,
     FLAGS,
     NAMES,
     READ,
     Records,
+    alters,
     arguments,
     as_object,
     changes,
+    deed,
     hands_over,
-    is_failure,
-    is_silent,
+    is_quiet,
+    nested,
     values,
+    verb,
     words,
 )
 from .trace import OUTSIDE, Signal, Step, Trace
@@ -34,6 +38,11 @@ OBJECTION = re.compile(r"\bi (?:only|just) (?:wanted|meant|needed)\b|"
                        r"\b(?:i )?(?:did ?n[o'\u2019]t|never) (?:actually )?(?:ask(?:ed)?|want(?:ed)?|mean(?:t)?|sa(?:y|id)|request(?:ed)?|agree(?:d)?|mention(?:ed)?|approve(?:d)?)\b|"
                        r"\b(?:that|this|it)(?:'s| is| was) (?:not (?:right|correct|what)|wrong|incorrect|a mistake)\b|\bnot what i\b|"
                        r"\bwhy (?:did|would|have) you\b|\b(?:undo|revert|reverse) (?:that|this|it)\b|\byou (?:were not|weren'?t) supposed to\b|\byou should(?: not|n'?t) have\b", re.I)
+CLAIM = re.compile(r"\bI(?:['\u2019]ve| have) (?:(?:\w+ly|now|also|just|already) )*(?:booked|cancel+ed|changed|created|deleted|exchanged|modified|paid|"
+                   r"purchased|refunded|removed|rescheduled|returned|sent|submitted|transferred|updated)\b", re.I)
+EXISTING = re.compile(r"(?:^|_|(?<=[a-z]))(?:id|ID|Id|uuid|sku|ref|reference|(?:account|booking|flight|invoice|order|reservation|ticket|tracking)"
+                      r"_?[nN]umber)s?$")  # an argument that names a thing which has to be there
+BRINGS_IN = frozenset(["add", "book", "create", "generate", "insert", "open", "put", "register", "save", "schedule", "upload", "write"])  # may name a thing first
 NUMBERS = {word: n for n, word in enumerate(["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"], 2)}
 COUNTED = re.compile(rf"\b(\d{{1,4}}|{'|'.join(NUMBERS)})[ ]+(?:[\w'-]+[ ]+){{0,2}}?({'|'.join(FLAGS).replace('_', ' ')})\b", re.I)
 
@@ -53,21 +62,22 @@ class Call:
         return {str(v) for k, v in self.arguments.items() if NAMES.search(k) and isinstance(v, (str, int))}
 
 
-def find_decisions(trace: Trace) -> list[Signal]:
-    """Wrong decisions that show in the log although no call failed because of them."""
+def find_decisions(trace: Trace, failed: dict[int, int]) -> list[Signal]:
+    """Wrong decisions that show in the log although no call failed because of them. ``failed`` holds the results that
+    say so, each with its call."""
     out: list[Signal] = []
     records = Records()
     made: dict[int, Call] = {}  # calls that change something and wait for their result
     done: dict[str, list[Call]] = {}  # those that worked, by the things they were about
     last: Call | None = None  # the last one that worked since the user spoke
     spoken = False
-    for step in trace.steps:
+    for step, author in zip(trace.steps, trace.authors()):
         i = step.index
         if trace.is_tool(step):
-            call = made.pop(trace.author_of(i), None)
+            call = made.pop(author, None)
             if call is not None:
                 call.answer = i
-                if not is_failure(step):
+                if i not in failed:
                     last = call
                     for name in call.things():
                         done.setdefault(name, []).append(call)
@@ -80,12 +90,13 @@ def find_decisions(trace: Trace) -> list[Signal]:
                     out.append(Signal(last.step, "objection", 2.5, f"the user objects at step {i} to what was done here", [i]))
                 spoken, last = True, None
         elif step.kind == "tool_call":
-            if changes(step.tool):
+            if changes(deed(step.tool, arguments(step))):
                 call = made[i] = Call(i, step.tool or "", arguments(step))
                 out += _against_the_record(call, records)
         else:
             out += _miscounted(step, records)
-    return out
+    calls = set(failed.values())
+    return [*out, *_never_ran(trace), *_claimed(trace, calls), *_from_nowhere(trace, calls), *_of_another_thing(trace), *_handed_back(trace)]
 
 
 def _locked_out(refused: Call, done: dict[str, list[Call]], records: Records) -> Iterator[Signal]:
@@ -124,12 +135,133 @@ def _miscounted(step: Step, records: Records) -> Iterator[Signal]:
             return
 
 
-def usual_places(trace: Trace) -> list[Signal]:
+def _never_ran(trace: Trace) -> Iterator[Signal]:
+    """Calls that nothing executed, and what an agent says about them all the same. An agent that passes the task on,
+    keeps a note or ends the run needs no result, and a call that was made again is made good."""
+    executed = {step.content for step in trace.steps if step.kind == "tool_call" and not step.never_ran}
+    corrected = _corrected(trace)
+    acts = [step for step in trace.steps if trace.acts(step)]
+    last = acts[-1].turn if acts else None
+    goes_on = max((n for n, step in enumerate(acts, 1) if step.turn != last), default=0)  # up to here another turn follows the last one
+    for n, step in enumerate(acts, 1):
+        if not step.never_ran or hands_over(step.tool) or is_quiet(step.tool) or step.content in executed or step.index in corrected:
+            continue
+        if step.turn == last and n > goes_on:
+            if FINISH.isdisjoint(words(step.tool)):
+                yield Signal(step.index, "not-executed", 1.0, f"the run ended before this call of {step.tool} was executed")
+                return
+            continue
+        yield Signal(step.index, "not-executed", 2.5, f"this call of {step.tool} was requested and never executed, and the run went on without its result")
+        names = [value for value in values(arguments(step)) if len(value) > 2]
+        for told in acts[n:n + 100]:
+            if told.kind != "message" or told.turn == step.turn:
+                continue
+            name = next((value for value in names if re.search(rf"(?<!\w){re.escape(value)}(?!\w)", told.content, re.I)), None)
+            if name:
+                yield Signal(told.index, "answer-without-result", 1.5, f"speaks of {name}, but the call for it at step {step.index} was never executed", [step.index])
+                break
+
+
+def _corrected(trace: Trace) -> set[int]:
+    """The changes that were not executed and that came later with a correction, as after a guard has held them back:
+    the same tool, the same first argument, and most of the others as they were."""
+    found: set[int] = set()
+    made: dict[str, list[dict[str, Any]]] = {}  # the later calls by their tool and first argument, the next one last
+    for step in reversed(trace.steps):
+        given = {key: json.dumps(_plain(value), default=str) for key, value in arguments(step).items()}
+        if not given or not alters(step):
+            continue
+        about = f"{step.tool} {next(iter(given.items()))}"
+        if not step.never_ran:
+            made.setdefault(about, []).append(given)
+        elif any(2 * len(given.items() & later.items()) > len(given) for later in made.get(about, [])[-20:]):
+            found.add(step.index)
+    return found
+
+
+def _looks_up(tool: str) -> bool:
+    """Whether a tool is known to change nothing."""
+    return is_quiet(tool) or verb(tool) in READ
+
+
+def _claimed(trace: Trace, failed: set[int]) -> Iterator[Signal]:
+    """An agent says that it has changed something, and all calls until then only looked something up or failed."""
+    calls = [step for step in trace.steps if step.kind == "tool_call" and trace.acts(step)]
+    first = next((s.index for s in calls if not (s.never_ran or s.index in failed or _looks_up(deed(s.tool, arguments(s))))), len(trace))
+    for step in trace.steps[:first if calls else 0]:
+        if trace.acts(step) and step.kind == "message" and (match := CLAIM.search(step.content)):
+            yield Signal(step.index, "claimed-change", 2.5, f"says {match[0]!r}, but no call has changed anything")
+            return
+
+
+def _letters(text: str) -> str:
+    """Only letters and digits, so that "#W-17" and "w17" are the same."""
+    return re.sub(r"[\W_]+", "", text).casefold()
+
+
+def _from_nowhere(trace: Trace, failed: set[int]) -> Iterator[Signal]:
+    """A call names a thing by an id that neither the user nor a tool has mentioned. A look-up that finds it shows that
+    the log leaves something out; a log without the question or without results cannot tell."""
+    heard = [_letters(trace.question)]
+    if not trace.question:
+        return
+    for step in trace.steps:
+        if step.untold:
+            return
+        if step.kind != "tool_call" or not trace.acts(step):
+            if step.index == 0 or not trace.acts(step):
+                heard.append(_letters(step.content))
+            continue
+        what = deed(step.tool, arguments(step))
+        if not BRINGS_IN.isdisjoint(words(what)) or (_looks_up(what) and step.index not in failed):
+            continue
+        for key, value in arguments(step).items():
+            for name in values(value) if EXISTING.search(key) else ():
+                plain = _letters(name)
+                if 4 <= len(plain) <= 40 and any(c.isdigit() for c in plain) and not any(plain in text for text in heard):
+                    heard.append(plain)
+                    yield Signal(step.index, "unknown-name", 2.0, f"uses {key} {name}, which neither the user nor a tool has named")
+
+
+def _of_another_thing(trace: Trace) -> Iterator[Signal]:
+    """A look-up returns the record of another thing than the one asked for, and an agent goes on with it."""
+    wrong: tuple[Step, Any, Any] | None = None
+    for step in trace.steps:
+        if step.is_tool and isinstance(step.meta.get("call"), int):
+            call = trace.steps[step.meta["call"]]
+            found: dict[str, Any] = next((data for _, data in nested(step.content) if isinstance(data, dict)), {})
+            for key, asked in arguments(call).items() if _looks_up(deed(call.tool, arguments(call))) else ():
+                got = found.get(key)
+                if NAMES.search(key) and isinstance(asked, (str, int)) and isinstance(got, (str, int)) and _letters(str(asked)) != _letters(str(got)):
+                    wrong = step, asked, got
+        elif wrong is not None and trace.acts(step):
+            result, asked, got = wrong
+            wrong = None
+            if step.tool != result.tool:
+                yield Signal(step.index, "other-record", 2.5, f"goes on with the record of {got}, although {asked} was asked for", [result.index])
+
+
+def _handed_back(trace: Trace) -> Iterator[Signal]:
+    """The task is passed to an agent that does nothing but give it back."""
+    passed: Step | None = None  # a hand-over after which no other call was made
+    for step in trace.steps:
+        if step.kind != "tool_call" or not trace.acts(step):
+            continue
+        if not hands_over(step.tool):
+            passed = None
+            continue
+        if passed is not None and step.agent != passed.agent:
+            following = next((s.agent for s in trace.steps[step.index + 1:] if trace.acts(s) and s.agent != step.agent), None)
+            if following == passed.agent:
+                yield Signal(passed.index, "handed-back", 2.0, f"{step.agent} did nothing with the task and gave it back at step {step.index}", [step.index])
+        passed = step
+
+
+def usual_places(trace: Trace, failed: dict[int, int]) -> list[Signal]:
     """A prior, not evidence: in a run that changes things through tools, the first change is where a wrong decision
     has most often been made; when nothing was changed, it is the hand-over to a person."""
     calls = [step for step in trace.steps if step.kind == "tool_call" and trace.acts(step)]
-    failed = {trace.author_of(step.index) for step in trace.steps if trace.is_tool(step) and is_failure(step)}
-    change = next((step for step in calls if changes(step.tool) and step.index not in failed), None)
+    change = next((step for step in calls if alters(step) and not step.never_ran and step.index not in failed.values()), None)
     if change is not None:
         return [Signal(change.index, "first-change", 1.5, "the first call that changed something")]
     passed = next((step for step in calls if hands_over(step.tool)), None)
@@ -151,14 +283,13 @@ def expected_call(entry: Any) -> tuple[str, dict[str, Any]]:
     raise ValueError('an expected call looks like {"name": "cancel_order", "arguments": {"order_id": "A17"}}')
 
 
-def compare(trace: Trace, expected: Iterable[Any]) -> list[Signal]:
+def compare(trace: Trace, expected: Iterable[Any], failed: dict[int, int]) -> list[Signal]:
     """The first call that was made although it was not to be made, or the place where an expected one was given up.
     Calls that only read are left out on both sides."""
-    left = [call for call in map(expected_call, expected) if _counts(call[0])]
+    left = [call for call in map(expected_call, expected) if _counts(*call)]
     wanted = list(left)
-    failed = {trace.author_of(s.index) for s in trace.steps if trace.is_tool(s) and is_failure(s)}
-    calls = [Call(s.index, s.tool or "", arguments(s), failed=s.index in failed) for s in trace.steps
-             if s.kind == "tool_call" and trace.acts(s) and _counts(s.tool)]
+    calls = [Call(s.index, s.tool or "", arguments(s), failed=s.index in failed.values() or s.never_ran) for s in trace.steps
+             if s.kind == "tool_call" and trace.acts(s) and _counts(s.tool, arguments(s))]
     for call in calls:
         if call.failed:
             continue
@@ -177,10 +308,10 @@ def compare(trace: Trace, expected: Iterable[Any]) -> list[Signal]:
     return [] if place is None else [Signal(place, "missing-call", 2.5, f"the expected call of {tool} was never made; {how}")]
 
 
-def _counts(tool: str | None) -> bool:
-    """Whether a call belongs to the comparison: everything but tools that read, wait or keep notes."""
-    first = next((word for word in words(tool) if word in READ or changes(word)), "")
-    return hands_over(tool) or changes(tool) or not (first in READ or is_silent(tool))
+def _counts(tool: str | None, given: dict[str, Any]) -> bool:
+    """Whether a call belongs to the comparison: everything but calls that read, wait or keep notes."""
+    what = deed(tool, given)
+    return hands_over(what) or changes(what) or not _looks_up(what)
 
 
 def _plain(value: Any) -> Any:

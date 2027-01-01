@@ -64,7 +64,7 @@ def test_attributes_that_hold_nothing_or_text_that_only_looks_like_json():
 
 
 def test_calls_that_only_the_model_message_shows():
-    said = json.dumps([{"role": "assistant", "parts": [{"type": "text", "content": "Looking it up."}, "noise", {"type": "image"},
+    said = json.dumps([{"role": "assistant", "parts": [{"type": "text", "content": "Looking it up."}, 7, {"type": "image"},
                                                        {"type": "tool_call", "name": "search", "arguments": {"q": "x"}}]}])
     trace = from_otlp(otlp(("chat", 1, 2, {"gen_ai.operation.name": "chat", "gen_ai.output.messages": said}, "")))
     assert [(s.kind, s.content) for s in trace.steps] == [("message", "Looking it up."), ("tool_call", 'search({"q": "x"})')]

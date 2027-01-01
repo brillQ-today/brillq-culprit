@@ -17,7 +17,8 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .attribute import THRESHOLD, Attribution, attribute
+from .attribute import Attribution, attribute
+from .ranking import THRESHOLD
 from .trace import Trace
 
 Judge = Callable[[str], str]
@@ -34,7 +35,7 @@ def render(trace: Trace, start: int = 0, end: int | None = None, max_chars: int 
         if len(text) > max_chars:
             text = text[:max_chars] + " [...]"
         role = "tool output" if trace.is_tool(step) else "agent"
-        lines.append(f"Step {step.index} ({role} {step.agent}): {text}")
+        lines.append(f"Step {step.index} ({role} {step.agent}{', requested but never executed' if step.never_ran else ''}): {text}")
     return "\n".join(lines)
 
 
@@ -106,7 +107,7 @@ def _result(trace: Trace, agent: str | None, step: int | None, reason: str, meth
         if agent is None or author != step or agent in trace.tool_agents:
             agent = trace.steps[author].agent  # a tool output is blamed on the agent that called the tool
         step = author
-        shown = next((c.evidence for c in evidence.candidates if c.step == step), 0.0)
+        shown = next((c.evidence for c in evidence.candidates if step in c.turn), 0.0)
         confidence = "high" if shown >= THRESHOLD else "medium" if shown else "low"
     else:
         step = None
@@ -165,14 +166,13 @@ def shortlist(trace: Trace, judge: Judge, ground_truth: str | None = None, k: in
     expected_calls = None if expected_calls is None else list(expected_calls)  # they may be needed twice
     silent_tools = list(silent_tools)
     evidence, header = _prepare(trace, ground_truth, expected_calls, silent_tools)
-    picks = [c.step for c in evidence.candidates[:k]]
+    picks = {step for c in evidence.candidates[:k] for step in c.turn}
     if not picks:
         return all_at_once(trace, judge, ground_truth, max_chars, expected_calls=expected_calls, silent_tools=silent_tools)
     blocks = []
     for candidate in sorted(evidence.candidates[:k], key=lambda c: c.step):
         at = candidate.step
-        signals = "; ".join(s.reason for s in candidate.signals)
-        blocks.append(f"Candidate step {at} ({candidate.agent}). Evidence: {signals}\n"
+        blocks.append(f"Candidate step {at} ({candidate.agent}). Evidence: {candidate.why}\n"
                       f"{render(trace, max(0, at - window), min(len(trace), at + window + 1), max_chars)}")
     prompt = (f"{header}\n\nAn analysis of the log points at these steps:\n\n"
               + "\n\n".join(blocks)

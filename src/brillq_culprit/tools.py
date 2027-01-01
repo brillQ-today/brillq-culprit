@@ -9,12 +9,15 @@ from collections.abc import Iterable, Iterator
 from fnmatch import fnmatchcase
 from typing import Any
 
-from .trace import Step
+from .trace import Step, Trace
 
 FAILED = re.compile(r"(exitcode:\s*[1-9]\d*|exit code:?\s*[1-9]\d*|traceback \(most recent call last\)|"
                     r"\b\w*error:(?!\s*(?:(?:none|null|false|0)\b|no\s*(?:$|[\n,;.})\]])))|\bexception\b(?! (?:of|to|for)\b)|"
                     r"[\"']error[\"']\s*:(?!\s*(?:null|none|false|0\b|\"\"|''|\{\s*\}|\[\s*\]))|execution failed|\b(4\d\d|5\d\d) (client|server) error|"
-                    r"command not found|no such file or directory|timed out|timeout\b|permission denied)", re.I)
+                    r"\ban? (?:\w+ )?error (?:has )?occurred\b|command not found|no such file or directory|timed out|timeout\b(?!\s*=)|permission denied)", re.I)
+NOT_SHOWN = re.compile(r"exit ?code:?\s*[1-9]\d*|\A\W*(?:an? )?(?:(?:fatal|internal|unexpected) )?(?:\w*(?:error|exception)\b[\"']?\s*(?::|(?:occurred|while|accessing|executing|fetching|"
+                       r"loading|opening|reading|visiting)\b)|traceback \(most recent|failed\b)|\A.*(?:no such file or directory|command not found|permission denied|"
+                       r"cannot access|timed out|timeout (?:\d+ ?m?s )?exceeded|\b[45]\d\d (?:client|server) error)", re.I)  # instead of a file or a page
 MEASURE = re.compile(r"\b(?:mean|squared|absolute|standard|relative|percentage|rounding|sampling|estimation|"
                      r"prediction|average|maximum)[ _-]error:\s*[-+]?[\d.]", re.I)
 EMPTY = re.compile(r"(no results? found|not found\.?\s*$|returned no (data|results)|(?<![\d.,])0 results|"
@@ -23,11 +26,25 @@ EMPTY_VALUE = re.compile(r"\[\]|\{\}|none|null|nan", re.I)
 OUTPUT_LABEL = re.compile(r"\bcode output:", re.I)
 FRAME = re.compile(r"exit ?code:?\s*0\b.*|.*:", re.I)  # a status line or a label, not output
 
-CHANGE = frozenset(["accept", "activate", "add", "apply", "approve", "archive", "assign", "ban", "block", "book", "buy", "cancel", "change", "charge", "checkout", "clear", "close", "commit", "create", "deactivate", "decline", "delete", "deploy", "deposit", "disable", "edit", "enable", "exchange", "forward", "grant", "insert", "install", "invite", "lock", "merge", "modify", "move", "pay", "post", "publish", "purchase", "push", "put", "rebook", "refund", "register", "reject", "remove", "rename", "replace", "reply", "reschedule", "reserve", "reset", "restart", "restore", "return", "revoke", "save", "schedule", "send", "set", "share", "submit", "subscribe", "swap", "transfer", "unblock", "uninstall", "unlock", "unsubscribe", "update", "upgrade", "upload", "void", "withdraw", "write"])
+CHANGE = frozenset(["accept", "activate", "add", "apply", "approve", "archive", "assign", "ban", "block", "book", "buy", "cancel", "change", "charge", "checkout", "clear", "close", "commit", "create", "deactivate", "decline", "delete", "deploy", "deposit", "disable", "edit", "enable", "exchange", "forward", "grant", "insert", "install", "invite", "lock", "merge", "modify", "move", "patch", "pay", "post", "publish", "purchase", "push", "put", "rebook", "refund", "register", "reject", "remove", "rename", "replace", "reply", "reschedule", "reserve", "reset", "restart", "restore", "return", "revoke", "save", "schedule", "send", "set", "share", "submit", "subscribe", "swap", "transfer", "unblock", "uninstall", "unlock", "undo", "unsubscribe", "update", "upgrade", "upload", "void", "withdraw", "write"])
 READ = frozenset(["analyse", "analyze", "ask", "browse", "calculate", "check", "compare", "compute", "count", "describe", "download", "estimate", "evaluate", "explain", "extract", "fetch", "find", "get", "inspect", "list", "load", "look", "lookup", "open", "parse", "plan", "preview", "print", "query", "read", "retrieve", "scan", "search", "select", "show", "summarise", "summarize", "test", "think", "validate", "verify", "view", "visit", "wait"])
 QUIET = frozenset(["click", "drag", "fill", "focus", "forget", "goto", "hover", "key", "log", "memorize", "navigate", "note", "notify", "pause", "plan", "press", "print", "record", "remember", "scroll", "sleep", "tap", "think", "thought", "type", "wait"])
-HAND_OVER = frozenset({"transfer", "escalate", "handoff", "handover", "hand", "pass", "forward"})
+FINISH = frozenset(["answer", "complete", "completed", "completion", "conclude", "done", "end", "exit", "final", "finish", "finished", "respond", "response", "stop", "submit", "terminate"])
+HAND_OVER = frozenset({"transfer", "escalate", "delegate", "handoff", "handover", "hand", "pass", "forward"})
 PEOPLE = frozenset(["agent", "agents", "human", "humans", "operator", "person", "representative", "specialist", "staff", "supervisor", "support"])
+TO_AGENT = re.compile(r"(?:^|__)(?:transfer|hand_?off|delegate)_(?:back_)?to_(?!.*(?:account|balance|bank|card|checking|deposit|fund|iban|payee|recipient|savings|wallet))", re.I)  # transfer_to_billing
+USES = ("command", "action", "operation", "method")  # the argument that says what a tool with many uses is to do
+USE = re.compile(r"[A-Za-z]+(?:[_-][A-Za-z]+)*")
+QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+SHOWS = re.compile(r"(?:awk|cat|cd|cut|echo|egrep|find(?!.* -(?:delete|exec))|git\s+(?:blame|branch|diff|grep|log|show|status)|grep|head|less|ls|more|nl|pwd|rg|"
+                   r"sed\s+-n|sort|tail|tr|tree|uniq|wc|xargs\s+(?:cat|e?grep|head|ls|wc))\b")  # programs that only show what is there
+PAGES = frozenset(["browse", "open", "read", "show", "view", "visit"])  # verbs of tools that return a file or a page
+NUMBERED = re.compile(r"^[ \t]*\d+(?:\t|[ ]*\|).*$|^[^\s:]+\.\w+[:-]\d+[:-].*$", re.M)  # lines of a file as ``cat -n`` and ``grep -n`` give them
+WRITES = re.compile(r"(?:^|[;&|(]\s*)(?:sudo\s+)?(?:(?:cat|echo|printf)\b[^|;&\n]{0,999}>(?![\s>]*(?:/dev/|&))|sed\s+(?:-\w+\s+)*-i|(?:tee|mv|cp|rm|patch|"
+                    r"git\s+(?:apply|checkout|reset|restore|stash))\b)", re.M)  # a shell command that changes files
+PATHS = ("path", "file_path", "file", "filename")
+WRITTEN = re.compile(r">\s*['\"]?([^\s'\"<>&|;]+)")  # the file that a shell command writes to
+TRIAL = re.compile(r"(?:^|/)(?:__tests__|tests?|specs?|tmp|temp|scratch|examples?)/|(?<![a-z])(?:tests?|specs?|repro\w*|debug\w*|tmp|temp|scratch|demo)(?![a-z])[^/]*$", re.I)
 FLAGS = ("available", "in_stock", "active", "enabled", "open", "valid")  # fields that say whether a thing can be used
 STATE_FIELDS = frozenset({"status", "state", "stage", "phase"})
 WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
@@ -40,28 +57,69 @@ def words(tool: str | None) -> list[str]:
 
 
 def hands_over(tool: str | None) -> bool:
-    """Whether a tool passes the task on to a person."""
+    """Whether a tool passes the task on to a person or to another agent."""
     name = set(words(tool))
-    return "escalate" in name or bool(HAND_OVER & name and PEOPLE & name)
+    return "escalate" in name or bool(HAND_OVER & name and PEOPLE & name) or bool(TO_AGENT.search(tool or ""))
+
+
+def verb(tool: str | None) -> str:
+    """The first known verb in the name of a tool, which says what it does."""
+    return next((word for word in words(tool) if word in CHANGE or word in READ), "")
 
 
 def changes(tool: str | None) -> bool:
-    """Whether a tool changes something. The first verb in its name decides."""
-    first = next((word for word in words(tool) if word in CHANGE or word in READ), "")
-    return first in CHANGE and not hands_over(tool)
+    """Whether a tool changes something."""
+    return verb(tool) in CHANGE and not hands_over(tool)
 
 
-def is_silent(tool: str | None, named: Iterable[str] = ()) -> bool:
-    """Whether a tool has nothing to return when all is well: it changes something, waits, or keeps a note.
-    ``named`` holds further names, with ``*`` for any characters."""
+def deed(tool: str | None, given: dict[str, Any]) -> str:
+    """The name that says what a call does: that of the tool or, for a tool with many uses, that of the use, as in
+    ``str_replace_editor({"command": "view"})``. A shell command that changes files is a "write", one that only shows
+    them a "read"."""
+    use = next((given[key] for key in USES if isinstance(given.get(key), str)), "")
+    if USE.fullmatch(use) and not (CHANGE | READ | QUIET).isdisjoint(words(use)):
+        return str(use)
+    if WRITES.search(use):
+        return "write"
+    parts = [part.strip() for part in re.split(r"&&|\|\||[;|\n]", QUOTED.sub("", use))] if " " in use else []
+    return "read" if parts and all(SHOWS.match(part) for part in parts if part) else tool or ""
+
+
+def alters(call: Step) -> bool:
+    """Whether a call changes something that counts. A test or a file for a trial is no part of the work itself."""
+    given = arguments(call)
+    what = deed(call.tool, given)
+    paths = [given[key] for key in PATHS if isinstance(given.get(key), str)] or WRITTEN.findall(str(given.get("command", "")))
+    return changes(what) and not (paths and all(TRIAL.search(path) for path in paths))
+
+
+def is_quiet(tool: str | None) -> bool:
+    """Whether a tool only waits, keeps a note, or moves something on a page."""
     name = words(tool)
-    return (changes(tool) or hands_over(tool) or (bool(name) and (name[0] in QUIET or name[-1] in QUIET))
-            or any(fnmatchcase((tool or "").lower(), pattern.lower()) for pattern in named))
+    return bool(name) and (name[0] in QUIET or name[-1] in QUIET)
 
 
-def is_failure(step: Step) -> bool:
-    """Whether a tool result says that the call failed."""
-    return step.error or bool(FAILED.search(MEASURE.sub(" ", step.content)))
+def is_silent(call: Step, named: Iterable[str] = ()) -> bool:
+    """Whether a call has nothing to return when all is well: it changes something, waits, or keeps a note.
+    ``named`` holds further names of tools, with ``*`` for any characters."""
+    what = deed(call.tool, arguments(call))
+    return (changes(what) or hands_over(what) or is_quiet(what)
+            or any(fnmatchcase((call.tool or "").lower(), pattern.lower()) for pattern in named))
+
+
+def failures(trace: Trace) -> dict[int, int]:
+    """The results that say that a call failed, each with the step of the call: by their status, by an exit code, or
+    in words such as "Error:". What a file or a page says is no failure of the call that shows it."""
+    out = {}
+    for step, author in zip(trace.steps, trace.authors()):
+        if not trace.is_tool(step) or trace.outside(step):
+            continue
+        call = trace.steps[author]
+        text = NUMBERED.sub(" ", step.content)
+        shows = verb(deed(call.tool or step.tool, arguments(call))) in PAGES
+        if step.error or (NOT_SHOWN.search(text) if shows else FAILED.search(MEASURE.sub(" ", text))):
+            out[step.index] = call.index
+    return out
 
 
 def is_empty(text: str) -> bool:

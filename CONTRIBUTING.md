@@ -13,7 +13,7 @@ Problems, ideas, measurements and pull requests are welcome, in English or Polis
 
 - **Failed runs whose decisive step is ranked low**, with your view of what went wrong.
 - **Logs of a framework that is read wrongly** (`trace.py`).
-- **Marks that mistakes leave** and that no rule in `signals.py` looks for.
+- **Marks that mistakes leave** and that no rule in `signals.py` or `decisions.py` looks for.
 
 ## Set up
 
@@ -49,22 +49,25 @@ GitHub runs the same checks for every pull request, on Linux with Python 3.10 to
 - **A test that fails without your change**, with data that you made up or that may be published.
 - **No dependencies.** The library uses the standard library only. Tools for tests and style belong in the `dev` group of `pyproject.toml`.
 - **Messages that a person can act on.** Wrong input gets one line that says what to do and exit code 2, not a traceback.
-- **Honest figures.** A number in the README comes from a run that others can repeat, and it says on which data.
+- **Honest figures.** A number in the README comes from a run that others can repeat, and it says on which data. When you change how evidence is found or ranked, `python validation/run.py` says that the blind runs are no blind test for your change, and the texts have to say so too.
 - **Plain words** in names, messages and documents.
 
 ## Where things are
 
 | | |
 |---|---|
-| [`attribute.py`](src/brillq_culprit/attribute.py) | Turn evidence into a verdict: the decisive step, the responsible agent, and the ranked alternatives |
+| [`attribute.py`](src/brillq_culprit/attribute.py) | The verdict: the three most probable causes, the responsible agent, and how sure that is |
 | [`cli.py`](src/brillq_culprit/cli.py) | Command line: brillq-culprit analyze | bench |
+| [`decisions.py`](src/brillq_culprit/decisions.py) | Evidence of wrong decisions that work, of calls that never ran, and the comparison with the expected calls |
 | [`judge.py`](src/brillq_culprit/judge.py) | Model-judged attribution |
+| [`ranking.py`](src/brillq_culprit/ranking.py) | The small statistical model: ten features of every step, weighed with `assets/ranking.json`, which `validation/train.py` learns |
 | [`signals.py`](src/brillq_culprit/signals.py) | Evidence of failure in a trace |
-| [`trace.py`](src/brillq_culprit/trace.py) | Traces of multi-agent runs as a flat list of steps, read from chat logs (AutoGen and similar, OpenAI, Anthropic), OpenTelemetry GenAI spans or plain JSON lines |
+| [`tools.py`](src/brillq_culprit/tools.py) | What a tool does, judged by its name, and what its result says |
+| [`trace.py`](src/brillq_culprit/trace.py) | Traces of agent runs as a flat list of steps, read from chat logs (OpenAI, Anthropic, Gemini, LangChain, Pydantic AI, AutoGen and similar), OpenTelemetry GenAI spans or plain JSON lines |
 | [`visual.py`](src/brillq_culprit/visual.py) | The picture and the report of a failed run: who did what, and the step after which it was lost |
 | [`whowhen.py`](src/brillq_culprit/whowhen.py) | The Who&When benchmark (Zhang et al., ICML 2025): failure logs of multi-agent systems with the responsible agent and decisive step annotated by people |
 | [`bench/`](bench) | the measurements behind the figures in the README |
-| [`examples/`](examples) | files that the README and the tests use |
+| [`examples/`](examples) | the runs whose results and pictures the README shows; a test compares them with the output of the tool |
 | [`validation/`](validation) | measurements on data made by others |
 | [`skills/`](skills) | the skill that teaches coding agents to use the library |
 | [`tests/`](tests) | the tests; `test_console.py` and `test_report.py` are the same in every brillQ library |

@@ -1,7 +1,8 @@
 name: Validation
 
 # Measures the library again on the data that others made and labelled, and fails when a figure differs from
-# validation/results.json. Every source is pinned, so the figures change only with the code.
+# validation/results.json. Then it learns the weights of the ranking again, and fails when they differ from those of
+# the library. Every source is pinned, so the figures change only with the code.
 on:
   push:
     branches: [main]
@@ -37,3 +38,5 @@ jobs:
           python validation/run.py --check | tee -a "$GITHUB_STEP_SUMMARY" || result=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit "$result"
+      - name: Learn the weights again
+        run: python validation/train.py --check

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from brillq_culprit._stage import Stage, text_width, wrap
 
@@ -34,57 +34,51 @@ class Group(NamedTuple):
     bars: list[Bar]
 
 
-def share(hits: int, cases: int) -> tuple[float, float, float]:
-    """So many hits among so many cases, in percent, with the interval by Wilson's formula."""
-    z, part = 1.959964, hits / cases
+def share(rows: list[dict[str, Any]]) -> tuple[float, float, float]:
+    """The share over several rows of results.json, in percent, with the interval by Wilson's formula. Several runs on
+    one problem count as fewer."""
+    part, cases, z = sum(row["hits"] for row in rows) / sum(row["n"] for row in rows), sum(row["counts_as"] for row in rows), 1.959964
     middle, spread = part + z * z / (2 * cases), z * math.sqrt(part * (1 - part) / cases + z * z / (4 * cases * cases))
     low, high = (100 * (middle + side * spread) / (1 + z * z / cases) for side in (-1, 1))
     return 100 * part, max(0.0, low), min(100.0, high)
 
 
 NAME = "Culprit"
-TEAMS = RESULTS["who_and_when_held_out"]["Algorithm-Generated"]["step"]
-RESEARCH = RESULTS["trail"]["GAIA"]["named_step_has_a_marked_error"]
-AIRLINE = [part["step"] for part in RESULTS["wrong_decisions_airline"].values()]
-SERVICE = RESULTS["agentrx_customer_service"]
-TRUST = [RESULTS["trail"][system]["marked_error_by_confidence"] for system in ("GAIA", "SWE Bench")]
+BLIND = RESULTS["blind"]["collections"]
+ALL = RESULTS["blind"]["all"]
+RULES = {"the longest steps": "the three longest steps", "the first steps after the opening one": "the first three steps",
+         "the calls that changed something": "the first three changes"}
 
 
-def found(rows: dict[str, dict[str, int]] | list[dict[str, dict[str, int]]], name: str) -> tuple[float, float, float]:
-    """The share for one name, over several tables when there are several."""
-    tables = rows if isinstance(rows, list) else [rows]
-    return share(sum(table[name]["hits"] for table in tables), sum(table[name]["n"] for table in tables))
+def three(title: str, rule: str, *parts: dict[str, Any], about: str = "", chance: bool = True) -> Group:
+    """How often the marked step is among the three of Culprit, and of the best simple rule there."""
+    rows = [part["first_three"] for part in parts]
+    drawn = 100 * sum(row["random"]["share"] * row["random"]["n"] for row in rows) / sum(row["random"]["n"] for row in rows)
+    return Group(title, f"{sum(part['runs'] for part in parts)} " + (about or f"runs, {parts[0]['steps_of_agents']['median']:g} steps at the median"), [
+        Bar("brillQ Culprit", *share([row["brillQ Culprit"] for row in rows])), Bar(RULES[rule], *share([row[rule] for row in rows]), own=False),
+        *([Bar("three steps drawn by chance", drawn, drawn, drawn, own=False)] if chance else [])])
 
 
+TOLD = {row["from"]: row for row in ALL["said_and_true"]["first_three"][1:]}
 GROUPS = [
-    Group("The decisive step, as experts marked it", "65 failed runs of automatically built teams", [
-        Bar("brillQ Culprit, right answer known", *found(TEAMS, "brillQ Culprit")),
-        Bar("brillQ Culprit", *found(TEAMS, "brillQ Culprit, answer not known")),
-        Bar("the first step with an error word", *found(TEAMS, "first step with an error word"), own=False),
-    ]),
-    Group("A step in which experts marked an error", "114 runs on research questions", [
-        Bar("brillQ Culprit", *found(RESEARCH, "brillQ Culprit")),
-        Bar("the first step of the agent", *found(RESEARCH, "first step after the opening one"), own=False),
-    ]),
-    Group("A step in which experts marked an error, by verdict", "144 runs", [
-        Bar("it says: Decisive step", *found(TRUST, "Decisive step")),
-        Bar("it says: Possible cause", *found(TRUST, "Possible cause")),
-    ]),
-    Group("The wrong decision that worked", "489 failed runs in an airline; the wrong change went through", [
-        Bar("brillQ Culprit", *found(AIRLINE, "brillQ Culprit")),
-        Bar("the first call that changed something", *found(AIRLINE, "first call that changed something"), own=False),
-    ]),
-    Group("The root cause in customer service", "29 failed runs in a shop, known when the rules were written", [
-        Bar("brillQ Culprit", *found(SERVICE["step"], "brillQ Culprit")),
-        Bar("the first step with an error word", *found(SERVICE["step"], "first step with an error word"), own=False),
-    ]),
+    three("All kinds of work together", "the longest steps", ALL),
+    three("Customer service in an airline", "the longest steps", BLIND["TrajErrBench, airline"]),
+    three("Coding", "the longest steps", BLIND["TrajErrBench, coding"]),
+    three("Research questions", "the first steps after the opening one", BLIND["AgentErrorBench, gaia"]),
+    three("One-line actions in a game or a shop", "the first steps after the opening one", RESULTS["blind"]["other_kinds_of_work"]),
+    Group("How sure it is, and how often it is right", f"the same {ALL['runs']} runs", [
+        Bar(f"{words}, on average {100 * TOLD[low]['said']:.0f}%", *share([TOLD[low]]))
+        for low, words in ((0.75, "it says 75% or more"), (0.5, "it says 50% to 75%"), (0.0, "it says less than 50%"))]),
+    three("The wrong decision that worked", "the calls that changed something", *RESULTS["wrong_decisions_airline"].values(),
+          about="failed airline runs; the wrong change went through", chance=False),
 ]
-MARKED = f"{GROUPS[0].bars[1].percent:.0f} of 100 runs"
-VERDICT = f"In {MARKED} it names the step that experts marked."
-WHOSE = f"Without a model and without knowing the right answer. The best simple rule names it in {GROUPS[0].bars[2].percent:.0f}."
+MARKED = f"{100 * ALL['first_three']['brillQ Culprit']['share']:.0f} of 100 runs"
+VERDICT = f"In {MARKED} the step that people marked is among its three causes."
+WHOSE = f"Without a language model, on {ALL['runs']} failed runs kept unread until the rules were settled."
 WEAK = "Missed:"
-MISSED = "what a browsing agent overlooked or misread. In such teams a simple rule does as well."
-SOURCE = "Data and labels: Who&When (ICML 2025), TRAIL, tau-bench, tau2-bench, AgentRx. Measured by brillQ."
+MISSED = "mistakes in runs of one-line actions. There it is no better than chance."
+SOURCE = ("Data and marks: TrajErrBench (2026) and AgentErrorBench (2025); for the last group tau-bench and tau2-bench, "
+          "which were measured before. Measured by brillQ.")
 
 
 def _bar(stage: Stage, bar: Bar, left: float, full: float, y: float, at: float) -> None:
@@ -96,9 +90,10 @@ def _bar(stage: Stage, bar: Bar, left: float, full: float, y: float, at: float) 
         stage.highlight(left + 4, y - 12, width - 8, 24, paint, at + 0.2)
     elif width:
         stage.area([(left, y - 12), (left + width, y - 12), (left + width, y + 12), (left, y + 12)], paint, at + 0.2)
-    stage.path(f"M{left + full * bar.low / 100:.1f} {y:.1f}H{left + full * bar.high / 100:.1f}", colour, 2.2, at + 0.6, 0.3)
-    for edge in (bar.low, bar.high):
-        stage.path(f"M{left + full * edge / 100:.1f} {y - 6:.1f}v12", colour, 2.2, at + 0.8, 0.1)
+    if bar.low < bar.high:  # what chance can be expected to do has no interval
+        stage.path(f"M{left + full * bar.low / 100:.1f} {y:.1f}H{left + full * bar.high / 100:.1f}", colour, 2.2, at + 0.6, 0.3)
+        for edge in (bar.low, bar.high):
+            stage.path(f"M{left + full * edge / 100:.1f} {y - 6:.1f}v12", colour, 2.2, at + 0.8, 0.1)
     stage.text(left + full + 24, y + 8, f"{bar.percent:.1f}%", 24 if bar.own else 21, colour=colour, at=at + 0.7)
 
 
@@ -150,7 +145,7 @@ def draw(phone: bool = False) -> Stage:
 
 def describe() -> str:
     """The figures in words, for people who do not see the picture."""
-    return " ".join(f"{group.title} ({group.about}): " + ", ".join(f"{bar.label} {bar.percent:.1f}%" for bar in group.bars) + "."
+    return " ".join(f"{group.title} ({group.about}): " + "; ".join(f"{bar.label}: {bar.percent:.1f}%" for bar in group.bars) + "."
                     for group in GROUPS) + f" {WEAK} {MISSED}"
 
 

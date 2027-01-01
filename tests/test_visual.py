@@ -1,6 +1,7 @@
 """The picture and the report of this library, drawn from ordinary, empty, large and hostile data."""
 
 import json
+import re
 
 from test_report import EVIL, check
 
@@ -21,13 +22,21 @@ def both(history):
 
 def test_the_decisive_step_is_named_and_what_follows_is_marked():
     picture, html = both(RUN["history"])
-    assert "Step 3, DataResearcher" in picture and "everything after it" in picture
+    assert "Step 3, DataResearcher: most likely lost here." in picture and "everything after it builds on the mistake" in picture
     assert "<td" in html and "Computer_terminal" in html
 
 
 def test_a_run_without_evidence():
-    picture, _ = both([{"name": "a", "content": "hi"}])
+    picture, _ = both([{"role": "user", "content": "hi"}])
     assert "No responsible step found" in picture
+    picture, _ = both([{"name": "a", "content": "hi"}])
+    assert "Step 0, a: a possible cause. Nothing in the log shows a mistake there." in picture and "the only step of an agent in the log" in picture
+
+
+def test_a_bar_for_every_turn_that_has_a_chance():
+    for lengths, bars in (([2] * 30, 30), ([900 if i == 9 else 2 for i in range(30)], 3)):  # the three causes always have one
+        picture, _ = both([{"name": "a", "content": "x" * n} for n in lengths])
+        assert len(re.findall(r'<rect[^>]* fill="var\(--(?:gold|red)\)"', picture)) == bars
 
 
 def test_a_long_run_with_many_agents_and_hostile_names():

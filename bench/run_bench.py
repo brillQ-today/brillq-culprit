@@ -1,8 +1,8 @@
-"""Evaluate brillQ Culprit's evidence-only attribution on the Who&When benchmark.
+"""Evaluate brillQ Culprit without a language model on the Who&When benchmark.
 
-Usage: python bench/run_bench.py PATH/TO/Agents_Failure_Attribution/Who&When [--split dev|test|all]
+Usage: python bench/run_bench.py "PATH/TO/Agents_Failure_Attribution/Who&When" [--split dev|test|all]
 
-The cases are split in two halves by a hash of their id. The signals and their weights were designed on
+The cases are split in two halves by a hash of their id. The rules were written and the weights were learned on
 the "dev" half only; the "test" half is the held-out result."""
 
 from __future__ import annotations
@@ -50,12 +50,13 @@ def main() -> None:
                 "step_accuracy": round(r["step_accuracy"], 4),
                 "step_ci95": [round(x, 4) for x in wilson(r["step_accuracy"] * n, n)],
                 "step_accuracy_within_1": round(r1["step_accuracy"], 4),
+                "first_three_accuracy": round(r["first_three_accuracy"], 4),
                 "random_agent": round(base["agent_accuracy"], 4),
                 "random_step": round(base["step_accuracy"], 4),
             }
             line = results[key]
             print(f"{key:52} n={n:3}  agent {line['agent_accuracy']:.1%} {line['agent_ci95']}  "
-                  f"step {line['step_accuracy']:.1%} {line['step_ci95']}  step+-1 {line['step_accuracy_within_1']:.1%}  "
+                  f"step {line['step_accuracy']:.1%} {line['step_ci95']}  step+-1 {line['step_accuracy_within_1']:.1%}  among three {line['first_three_accuracy']:.1%}  "
                   f"random agent {line['random_agent']:.1%} step {line['random_step']:.1%}")
     Path(args.out).write_text(json.dumps({"split": args.split, "results": results}, indent=2) + "\n", encoding="utf-8")
 

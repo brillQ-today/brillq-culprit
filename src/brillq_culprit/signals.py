@@ -12,17 +12,17 @@ from typing import Any
 from .decisions import compare, find_decisions, usual_places
 from .tools import (
     arguments,
+    failures,
     flagged,
     group,
     is_empty,
-    is_failure,
     is_silent,
     nested,
     says_nothing_found,
     values,
     words,
 )
-from .trace import OUTSIDE, Signal, Trace
+from .trace import Signal, Trace
 
 ASSUME = re.compile(r"\b(let'?s assume|let us assume|assum(e|ing) (that|we|the)|hypothetical(ly)?|simulat(e|ed|ing) "
                     r"(the|some|a|data|values|results)|placeholder|mock (data|values)|dummy (data|values)|sample data|"
@@ -148,17 +148,22 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
     signals: list[Signal] = []
     steps = trace.steps
     silent_tools = tuple(silent_tools)
-    repaired = _repaired(trace)
-    repaired_results = {step.index for step in steps if trace.is_tool(step) and trace.author_of(step.index) in repaired}
+    failed = failures(trace)
+    repaired = _repaired(trace, failed)
+    authors = trace.authors()
+    repaired_results = {step.index for step in steps if trace.is_tool(step) and authors[step.index] in repaired}
     known = _Values(trace.question)
     last_failure: int | None = None
     for step in steps:
         i = step.index
         text = step.content
+        if trace.outside(step):
+            known.add(text)
+            continue
         if trace.is_tool(step):
-            author = trace.author_of(i)
-            silent = is_silent(steps[author].tool or step.tool, silent_tools)
-            if is_failure(step):
+            author = authors[i]
+            silent = is_silent(steps[author] if steps[author].tool else step, silent_tools)
+            if i in failed:
                 signals.append(Signal(author, "execution-failure", 0.25 if author in repaired else 1.0,
                                       f"the call made here failed at step {i}" + (", and a later one worked" if author in repaired else ""), [i]))
                 last_failure = i
@@ -170,9 +175,6 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
                 last_failure = None
             known.learn(text)
             continue
-        if step.agent in OUTSIDE:
-            known.add(text)
-            continue
         if step.error:
             signals.append(Signal(i, "execution-failure", 1.0, "this step ended with an error", [i]))
         prose = "" if step.kind == "tool_call" else _prose(text)  # arguments, like code, are not statements
@@ -183,12 +185,10 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
             signals.append(Signal(i, "cannot-access", 0.25 if last_failure in repaired_results else 1.0, "reports that it cannot get the information"))
         stated = ordered_numbers(prose)
         new = [n for n in stated if n not in known.seen and not _year(n)]
-        if len(new) >= 2 and i > 0:
-            new = known.unexplained(new, stated)
-        if len(new) >= 2 and i > 0:
-            shown = ", ".join(new[:4])
-            signals.append(Signal(i, "unsupported-values", 2.0,
-                                  f"states values no earlier step or tool produced ({shown})"))
+        new = known.unexplained(new, stated) if new and i > 0 else []
+        if new:
+            what = f"values no earlier step or tool produced ({', '.join(new[:4])})" if len(new) > 1 else f"a value no earlier step or tool produced ({new[0]})"
+            signals.append(Signal(i, "unsupported-values", 2.0 if len(new) > 1 else 1.0, f"states {what}"))
         known.add(text)
         if last_failure is not None and SUCCESS.search(NOT_DONE.sub(" ", prose)) and not re.search(r"```", text) and not GIVE_UP.search(prose):
             signals.append(Signal(i, "ignored-failure", 1.5,
@@ -203,25 +203,26 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
                                       f"the system reported no progress or a loop at step {i}", [i]))
     signals += _repetition(trace)
     signals += _first_contributions(trace)
-    signals += find_decisions(trace)
-    signals += usual_places(trace) if expected_calls is None else compare(trace, expected_calls)
+    signals += find_decisions(trace, failed)
+    signals += usual_places(trace, failed) if expected_calls is None else compare(trace, expected_calls, failed)
     if ground_truth:
         signals += _lineage(trace, ground_truth)
     return signals
 
 
-def _repaired(trace: Trace) -> set[int]:
+def _repaired(trace: Trace, failed: dict[int, int]) -> set[int]:
     """The failed calls that the agent made good: a call of the same tool, or of one with the same purpose
     (``find_user_by_email``, ``find_user_by_name``), worked later. Programs that a tool runs are not compared."""
     made_good = set()
     worked: set[tuple[str, ...]] = set()
+    authors = trace.authors()
     for step in reversed(trace.steps):
-        author = trace.steps[trace.author_of(step.index)] if trace.is_tool(step) else step
+        author = trace.steps[authors[step.index]]
         given = list(values(arguments(author))) if author is not step else []
         if not given or any(len(value) > 200 or "\n" in value for value in given):
             continue
         purpose = tuple(words(author.tool)[:2])
-        if not is_failure(step):
+        if step.index not in failed:
             worked.add(purpose)
         elif purpose in worked:
             made_good.add(author.index)
@@ -293,19 +294,26 @@ def _first_contributions(trace: Trace) -> list[Signal]:
 
 
 def _repetition(trace: Trace) -> list[Signal]:
-    out = []
-    seen: dict[tuple[str, str], list[int]] = {}
+    """A loop: an agent makes the same call with the same result, or says the same in a row, three times or more. Running
+    the same tests after every change is none. The second time is the first one that brought nothing."""
+    results: dict[int, list[str]] = {}
+    for step, author in zip(trace.steps, trace.authors()):
+        if trace.is_tool(step):
+            results.setdefault(author, []).append(normalize(step.content))
+    times: dict[tuple[str, ...], list[int]] = {}
+    last: dict[str, tuple[str, list[int]]] = {}  # the last words of every agent, and the steps at which it said them in a row
     for step in trace.steps:
         if not trace.acts(step) or len(step.content) < 20:
             continue
         content = normalize(step.content)
-        key = (step.agent, content if step.kind == "tool_call" else content[:200])
-        seen.setdefault(key, []).append(step.index)
-    for (agent, _), indexes in seen.items():
-        if len(indexes) >= 3:
-            out.append(Signal(indexes[1], "repetition", 1.0,
-                              f"{agent} repeats the same action {len(indexes)} times", indexes))
-    return out
+        if step.kind == "tool_call":
+            times.setdefault((content, *results.get(step.index, [])), []).append(step.index)
+        elif step.agent in last and last[step.agent][0] == content[:200]:
+            last[step.agent][1].append(step.index)
+        else:
+            last[step.agent] = content[:200], times.setdefault((step.agent, str(step.index)), [step.index])
+    return [Signal(indexes[1], "repetition", 1.0, f"{trace.steps[indexes[1]].agent} repeats the same {len(indexes)} times and gets no further", indexes)
+            for indexes in times.values() if len(indexes) >= 3]
 
 
 def _holds(text: str, value: str) -> bool:
@@ -330,7 +338,7 @@ def _lineage(trace: Trace, ground_truth: str) -> list[Signal]:
     if wrong:
         for step in trace.steps[:final_index + 1]:
             here = numbers(step.content) & wrong
-            if here and step.agent not in OUTSIDE:
+            if here and not trace.outside(step):
                 author = trace.author_of(step.index)
                 shown = next(n for n in ordered_numbers(final_text) if n in here)
                 out.append(Signal(author, "wrong-value-origin", 1.0,
@@ -338,7 +346,7 @@ def _lineage(trace: Trace, ground_truth: str) -> list[Signal]:
                                   [step.index, final_index]))
                 break
     for step in trace.steps[:final_index]:
-        if step.agent in OUTSIDE:
+        if trace.outside(step):
             continue
         content = normalize(step.content)
         if (len(truth) >= 3 and _holds(content, truth)) or (truth_numbers and truth_numbers <= numbers(step.content)):

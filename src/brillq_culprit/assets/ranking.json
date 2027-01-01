@@ -1,0 +1,23 @@
+{
+ "about": "The weights of the features in ranking.py, learned by validation/train.py.",
+ "learned_from": {
+  "Who&When, Magentic-One": "33 runs of https://github.com/mingyin1/Agents_Failure_Attribution at b2bae5c5b06d",
+  "Who&When, automatically built teams": "61 runs of https://github.com/mingyin1/Agents_Failure_Attribution at b2bae5c5b06d",
+  "TrajErrBench, coding": "49 runs of https://github.com/THU-KEG/TrajDebug at 5b04f98b1995",
+  "TrajErrBench, shop": "179 runs of https://github.com/THU-KEG/TrajDebug at 5b04f98b1995",
+  "tau-bench, shop, wrong change": "223 runs of https://github.com/sierra-research/tau-bench at 59a200c6d575",
+  "tau2-bench, shop, wrong change": "156 runs of https://github.com/sierra-research/tau2-bench at 9826b62bc1ef"
+ },
+ "weights": {
+  "length": 5.935,
+  "length in a team": -3.86,
+  "long": 0.824,
+  "longer than the one before": 0.826,
+  "opens the run": -1.223,
+  "changes something": 1.814,
+  "follows a failure": -0.338,
+  "evidence": 0.576,
+  "proof": 0.438,
+  "choice of the rules": 0.898
+ }
+}

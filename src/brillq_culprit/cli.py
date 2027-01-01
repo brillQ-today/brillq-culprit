@@ -26,7 +26,7 @@ examples:
   brillq-culprit analyze run.json --expected "17.056" --markdown
   brillq-culprit analyze run.json --expected-calls calls.json
   brillq-culprit analyze run.json --judge mypackage.judges:gpt --protocol shortlist
-  brillq-culprit bench path/to/Who&When --split test
+  brillq-culprit bench "path/to/Who&When" --split test
 """
 
 
@@ -65,15 +65,18 @@ def _markdown(result: Attribution, trace: Trace) -> str:
               f"- Confidence: {result.confidence}, {result.why_so_sure()}", f"- Why: {result.reason}",
               f"- Method: {result.method}", ""]
     if result.candidates:
-        lines += ["| Step | Agent | Score | Evidence |", "|---|---|---|---|"]
-        for c in result.candidates[:8]:
-            agent, reasons = (text.replace("|", "\\|") for text in (c.agent, "; ".join(s.reason for s in c.signals)))
-            lines.append(f"| {c.step} | {agent} | {c.score:.1f} | {reasons} |")
+        lines += ["| | Step | Agent | How likely | Why |", "|---|---|---|---|---|"]
+        for n, c in enumerate(result.causes, 1):
+            agent, why = (text.replace("|", "\\|") for text in (c.agent, c.why))
+            lines.append(f"| {n} | {c.step} | {agent} | {c.probability:.0%} | {why} |")
     return printable("\n".join(lines)) + "\n"
 
 
 def _analyze(args: argparse.Namespace) -> int:
-    trace = load(args.trace, question=args.question or "", tool_agents=set(args.tool_agent))
+    trace = load(args.trace, run=args.run, question=args.question or "", tool_agents=set(args.tool_agent))
+    several = len({step.meta.get("trace") for step in trace.steps})
+    if several > 1:
+        echo(f"brillq-culprit: the log holds {several} traces, read here as one run; --run 0 reads the first one alone", file=sys.stderr)
     judge = _judge(args.judge)
     known = {"expected_calls": _expected_calls(args.expected_calls), "silent_tools": args.silent_tool}
     if judge is not None:
@@ -117,11 +120,11 @@ def _bench(args: argparse.Namespace) -> int:
         result = evaluate(sub, method)
         base = random_baseline(sub)
         report[subset] = {"cases": result["cases"], "agent_accuracy": round(result["agent_accuracy"], 4),
-                          "step_accuracy": round(result["step_accuracy"], 4),
+                          "step_accuracy": round(result["step_accuracy"], 4), "first_three_accuracy": round(result["first_three_accuracy"], 4),
                           "random_agent": round(base["agent_accuracy"], 4), "random_step": round(base["step_accuracy"], 4)}
         if args.json:
             continue
-        echo(f"{subset:20} n={result['cases']:3}  agent {result['agent_accuracy']:.1%}  step {result['step_accuracy']:.1%}"
+        echo(f"{subset:20} n={result['cases']:3}  agent {result['agent_accuracy']:.1%}  step {result['step_accuracy']:.1%}  among three {result['first_three_accuracy']:.1%}"
               f"  (random: agent {base['agent_accuracy']:.1%}, step {base['step_accuracy']:.1%})")
     if args.json:
         echo(json.dumps(report, indent=2))
@@ -137,6 +140,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("analyze", help="attribute the failure in one trace")
     p.add_argument("trace", help="messages JSON, {\"history\": [...]}, OTLP JSON or JSON lines")
+    p.add_argument("--run", help="which run of a log that holds several: its number, counted from 0, or its trace id")
     p.add_argument("--question", help="the task, when the trace does not start with it")
     p.add_argument("--expected", help="the correct answer, when known")
     p.add_argument("--expected-calls", metavar="FILE", help="the tool calls that solve the task, when known: a JSON list of "
@@ -146,7 +150,7 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--tool-agent", action="append", default=[], help="agent that only runs tools (repeatable)")
     p.add_argument("--judge", help="module:function taking a prompt and returning the model's answer")
     p.add_argument("--protocol", choices=sorted(PROTOCOLS), default="shortlist")
-    p.add_argument("--top", type=int, default=5)
+    p.add_argument("--top", type=int, default=3, metavar="N", help="how many causes to list (default 3)")
     fmt = p.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true")
     fmt.add_argument("--markdown", action="store_true")

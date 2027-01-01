@@ -57,8 +57,9 @@ def agent_match(predicted: str | None, expected: str) -> bool:
 
 
 def evaluate(cases: list[Case], method: Callable[[Case], Attribution], tolerance: int = 0) -> dict[str, Any]:
-    """Agent-level and step-level accuracy, the measures of the Who&When paper."""
-    agent_hits = step_hits = 0
+    """Agent-level and step-level accuracy, the measures of the Who&When paper, and how often the marked step is among
+    the three most probable causes."""
+    agent_hits = step_hits = three_hits = 0
     rows = []
     for case in cases:
         result = method(case)
@@ -66,10 +67,12 @@ def evaluate(cases: list[Case], method: Callable[[Case], Attribution], tolerance
         step_ok = result.step is not None and abs(result.step - case.step) <= tolerance
         agent_hits += agent_ok
         step_hits += step_ok
+        three_ok = step_ok or any(abs(step - case.step) <= tolerance for cause in result.causes for step in cause.turn)
+        three_hits += three_ok
         rows.append({"id": case.id, "agent": result.agent, "step": result.step, "expected_agent": case.agent,
-                     "expected_step": case.step, "agent_ok": agent_ok, "step_ok": step_ok, "method": result.method})
+                     "expected_step": case.step, "agent_ok": agent_ok, "step_ok": step_ok, "three_ok": three_ok, "method": result.method})
     n = len(cases) or 1
-    return {"cases": len(cases), "agent_accuracy": agent_hits / n, "step_accuracy": step_hits / n, "rows": rows}
+    return {"cases": len(cases), "agent_accuracy": agent_hits / n, "step_accuracy": step_hits / n, "first_three_accuracy": three_hits / n, "rows": rows}
 
 
 def random_baseline(cases: list[Case]) -> dict[str, float]:

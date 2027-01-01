@@ -1,1 +1,2 @@
-# The measurement needs nothing beyond the library itself and git.
+# The measurement (run.py) needs nothing beyond the library itself and git. Learning the weights (train.py) needs:
+numpy>=1.26

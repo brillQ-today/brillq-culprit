@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_report import check
 
 from brillq_culprit import (
+    Step,
     all_at_once,
     attribute,
     binary_search,
@@ -18,11 +18,21 @@ from brillq_culprit import (
     step_by_step,
     visual,
 )
-from brillq_culprit.attribute import PRIORS, Attribution
+from brillq_culprit.attribute import Attribution
 from brillq_culprit.cli import main
 from brillq_culprit.decisions import expected_call
+from brillq_culprit.ranking import PRIORS
 from brillq_culprit.signals import mentioned, numbers
-from brillq_culprit.tools import Records, as_object, changes, hands_over, is_silent, nested, words
+from brillq_culprit.tools import (
+    Records,
+    as_object,
+    changes,
+    deed,
+    hands_over,
+    is_silent,
+    nested,
+    words,
+)
 
 
 def run(*turns):
@@ -60,7 +70,6 @@ def test_a_change_that_closes_the_way_for_what_comes_next():
     result = attribute(trace)
     assert (result.step, result.confidence, result.label) == (3, "high", "Decisive step")
     assert "nothing more could be done with #W1: at step 6 the tool refused modify_order_address" in result.reason
-    assert result.why_so_sure() == "the log itself proves it"
     assert "after this, the way was closed" in visual.draw(result, trace).svg("light")
 
 
@@ -117,11 +126,9 @@ def test_more_things_than_the_tools_listed(said, wrong):
 def test_without_evidence_the_first_change_is_a_possible_cause():
     trace = run("Return my hose.", ("get_order", {"order_id": "#W1"}, ORDER), ("return_items", {"order_id": "#W1", "item_ids": ["77"]}, "done"), "Done.")
     result = attribute(trace)
-    assert (result.step, result.method, result.label) == (3, "fallback", "Possible cause")
-    assert result.why_so_sure() == "nothing in the log shows a mistake here"
-    assert result.reason == "no evidence of failure in the trace; the first call that changed something"
-    page = visual.report(result, trace)
-    assert "The usual places, likeliest first" in page and ">usual places<" in page and ">evidence<" not in page
+    assert (result.step, result.method) == (3, "fallback")
+    assert result.reason == "no evidence in the log, but a usual place of mistakes: the first call that changed something, the longest contribution of the run"
+    assert "Nothing in the log shows a mistake there." in visual.draw(result, trace).title
     failed_first = run("Return my hose.", ("return_items", {"order_id": "#W1"}, "Error: items are missing"),
                        ("return_items", {"order_id": "#W1", "item_ids": ["77"]}, "done"))
     assert {(s.step, s.kind) for s in find(failed_first) if s.kind == "first-change"} == {(3, "first-change")}
@@ -129,7 +136,7 @@ def test_without_evidence_the_first_change_is_a_possible_cause():
 
 def test_without_a_change_it_is_the_hand_over():
     trace = run("I need help.", ("get_order", {"order_id": "#W1"}, ORDER), ("transfer_to_human_agents", {"summary": "stuck"}, "Transfer successful"))
-    assert (attribute(trace).step, attribute(trace).label) == (3, "Possible cause")
+    assert attribute(trace).causes[0].signals[-1].kind == "hand-over" and attribute(trace).step == 3
 
 
 @pytest.mark.parametrize("tool,change", [("cancel_order", True), ("orders.cancelOrder", True), ("mcp__shop__cancel-order", True), ("get_updates", False),
@@ -141,8 +148,20 @@ def test_what_a_tool_does_is_read_from_its_name(tool, change):
 def test_names_of_tools():
     assert words("mcp__shop__cancelOrder") == ["mcp", "shop", "cancel", "order"]
     assert hands_over("escalate_ticket") and hands_over("handoff_to_support") and not hands_over("forward_email")
-    assert is_silent("think") and is_silent("browser_click") and is_silent("send_email") and not is_silent("search_orders")
-    assert is_silent("audit_trail", ["audit*"]) and not is_silent(None)
+    assert hands_over("transfer_to_billing") and hands_over("handoff_to_anna") and not hands_over("transfer_to_account")
+
+
+@pytest.mark.parametrize("tool, given, name, silent", [
+    ("str_replace_editor", {"command": "view", "path": "a.py"}, "view", False), ("str_replace_editor", {"command": "str_replace"}, "str_replace", True),
+    ("http_request", {"method": "GET"}, "GET", False), ("http_request", {"method": "DELETE"}, "DELETE", True), ("computer", {"action": "left_click"}, "left_click", True),
+    ("bash", {"command": "cd src && ls -la 2>&1 | head > /dev/null"}, "read", False), ("bash", {"command": "grep -n 'a|b; c' a.py | wc -l"}, "read", False),
+    ("bash", {"command": "echo done > /dev/null"}, "read", False), ("bash", {"command": "find . -name '*.pyc' -delete"}, "bash", False), ("bash", {"command": "cat a.py | python -"}, "bash", False),
+    ("bash", {"command": "cd src && sed -i 's/a/b/' a.py"}, "write", True), ("bash", {"command": "cat > a.py << 'EOF'\nx = 1\nEOF"}, "write", True),
+    ("think", {}, "think", True), ("send_email", {}, "send_email", True), ("search_orders", {}, "search_orders", False), ("audit_trail", {}, "audit_trail", False)])
+def test_what_a_call_does_can_stand_in_its_arguments(tool, given, name, silent):
+    call = Step(0, "assistant", f"{tool}({json.dumps(given)})", "tool_call", tool)
+    assert deed(tool, given) == name and is_silent(call) == silent
+    assert is_silent(call, [tool[:3].upper() + "*"])
 
 
 # tools that return nothing by design -------------------------------------------------------------
@@ -254,27 +273,9 @@ def test_what_is_no_expected_call(entry):
 
 # how sure the verdict is -------------------------------------------------------------------------
 
-def test_levels_of_confidence():
-    two_kinds = run("What is the rainfall?", "I cannot reach the service. Let's assume 38, 31 and 35.")
-    one_kind = run("What is the rainfall?", "Let's assume it is dry.")
-    weak = run("What is the rainfall?", ("get_rain", {"city": "Gdansk"}, "Error: down"), "I have no figures for you.")
-    for trace, level, words_for_it in ((two_kinds, "high", "2 kinds of evidence agree"), (one_kind, "medium", "one kind of evidence, and nothing else confirms it"),
-                                       (weak, "low", "the evidence stays below the threshold")):
-        result = attribute(trace)
-        label = "Possible cause" if level == "low" else "Decisive step"
-        assert (result.confidence, result.label, result.why_so_sure()) == (level, label, words_for_it)
-        assert result.to_text(trace).startswith(f"{label}: 1 (assistant)\nConfidence: {level}, {words_for_it}\nWhy: ")
-        assert result.to_dict()["label"] == label and result.to_dict()["confidence"] == level
-        page = visual.report(result, trace)
-        assert f"{level}: {words_for_it}" in page and ("was lost" in page) == (level != "low")
-        assert "Evidence, strongest first" in page and ">evidence<" in page
-        check(visual.draw(result, trace), page)
-    assert attribute(weak, threshold=1.0).label == "Decisive step"
-
-
 def test_agreeing_evidence_comes_before_an_earlier_step_with_one_kind():
     trace = run("What is the rainfall?", "Let's assume that the city is Gdansk.", "Yes.", "I cannot reach the service. Let's assume 38, 31 and 35.")
-    assert [c.confidence() for c in sorted(attribute(trace).candidates, key=lambda c: c.step)] == ["medium", "high"]
+    assert {c.step: c.strength for c in attribute(trace).candidates} == {1: 1, 3: 2}
     assert attribute(trace).step == 3
 
 
@@ -283,9 +284,10 @@ def test_the_word_of_a_judge_is_not_evidence():
     def verdict(step, protocol=all_at_once):
         return protocol(trace, lambda prompt: json.dumps({"agent": "assistant", "step": step, "reason": "r"}))
     levels = {step: (verdict(step).confidence, verdict(step).label, verdict(step).why_so_sure()) for step in (1, 3, 5)}
-    assert levels[1] == ("medium", "Decisive step", "a model named this step, and the log has some evidence for it")
+    assert levels[1] == ("medium", "Possible cause", "a model named this step, and the log has some evidence for it")
     assert levels[3] == ("high", "Decisive step", "a model named this step, and the log has strong evidence for it")
-    assert levels[5] == ("low", "Possible cause", "nothing in the log shows a mistake here")
+    assert levels[5] == ("low", "Possible cause", "a model named this step, and the log has no evidence for it")
+    assert [c.step for c in verdict(5).causes] == [5, 3, 1]
     assert verdict(3, shortlist).confidence == "high" and verdict(None).confidence == "low"
     assert step_by_step(trace, lambda prompt: "YES" if "Is step 3 " in prompt else "NO").confidence == "high"
     assert binary_search(trace, lambda prompt: "UPPER").label == "Possible cause"
@@ -296,7 +298,8 @@ def test_a_confirmed_step_is_certain():
     confirmed = confirm(trace, attribute(trace), lambda step: step == 1)
     assert (confirmed.confidence, confirmed.label) == ("high", "Decisive step")
     assert confirmed.why_so_sure() == "the task succeeded when this step was corrected"
-    assert Attribution("a", 1, "r", "judge").why_so_sure() == "nothing in the log shows a mistake here"
+    assert "this is where the run was lost." in visual.draw(confirmed, trace).title
+    assert Attribution("a", 1, "r", "judge").why_so_sure() == "a model named this step, and the log has no evidence for it"
 
 
 def test_judges_are_told_the_expected_calls():
@@ -347,10 +350,11 @@ def test_expected_calls_and_silent_tools_on_the_command_line(tmp_path, capsys):
         {"role": "tool", "tool_call_id": "b", "content": "done"}]), encoding="utf-8")
     calls.write_text(json.dumps([{"name": "cancel_order", "arguments": {"order_id": "#W1"}}]), encoding="utf-8")
     assert main(["analyze", str(log), "--expected-calls", str(calls)]) == 0
-    assert "Decisive step: 3 (assistant)\nConfidence: high, the log itself proves it\nWhy: order_id is #W2, expected #W1" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.startswith("Decisive step: 3 (assistant)\nConfidence: high, ") and "\nWhy: order_id is #W2, expected #W1" in out
     assert main(["analyze", str(log), "--silent-tool", "look*", "--markdown"]) == 0
     out = capsys.readouterr().out
-    assert "- Possible cause: **3** (assistant)" in out and "- Confidence: low, nothing in the log shows a mistake here" in out and "returned nothing" not in out
+    assert "**3** (assistant)" in out and "- Why: no evidence in the log, " in out and "returned nothing" not in out
     for bad, message in (("{}", "has to hold a list"), ('["x"]', "an expected call looks like")):
         calls.write_text(bad, encoding="utf-8")
         assert main(["analyze", str(log), "--expected-calls", str(calls)]) == 2

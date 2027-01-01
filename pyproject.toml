@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "brillq-culprit"
 version = "0.1.0"
-description = "Find which agent and which step made a multi-agent task fail: evidence from errors, assumptions, unsupported values and answer lineage, LLM judge protocols, and an evaluation harness for the Who&When benchmark."
+description = "Find which agent and which step made a multi-agent task fail: the three most probable causes with their evidence and probability, without a language model; model judges and an evaluation harness for the Who&When benchmark."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0 AND OFL-1.1"

@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: If you use this software, please cite it as follows.
 type: software
 title: "brillQ Culprit: finds the step that broke a failed run of AI agents"
-abstract: "Find which agent and which step made a multi-agent task fail: evidence from errors, assumptions, unsupported values and answer lineage, LLM judge protocols, and an evaluation harness for the Who&When benchmark."
+abstract: "Find which agent and which step made a multi-agent task fail: the three most probable causes with their evidence and probability, without a language model; model judges and an evaluation harness for the Who&When benchmark."
 authors:
   - name: Bernadeta Jakubczak / Ava Bernadeta Brill
     orcid: https://orcid.org/0009-0006-8869-0967

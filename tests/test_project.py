@@ -9,6 +9,8 @@ from urllib.parse import unquote
 import pytest
 
 import brillq_culprit
+from brillq_culprit import attribute, load, visual
+from brillq_culprit.cli import main
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,6 +35,23 @@ def test_links_lead_somewhere(name):
     assert sorted(file for file in files if not (ROOT / file).exists()) == []
     headings = {re.sub(r"[^\w\- ]", "", line.lower()).replace(" ", "-") for line in re.findall(r"^#+ (.+)$", text, re.M)}
     assert {target[1:] for target in targets if target.startswith("#")} <= headings
+
+
+def test_the_readme_shows_what_the_tool_prints(monkeypatch, capsys):
+    monkeypatch.chdir(ROOT)
+    shown = re.findall(r"(?m)^\$ brillq-culprit (analyze examples/.+)\n((?:(?!```|\$ ).*\n)+)", read("README.md"))
+    assert len(shown) == 2
+    for command, output in shown:  # the whole output, or the beginning of it
+        assert main(command.split()) == 0
+        assert capsys.readouterr().out.startswith(output)
+
+
+@pytest.mark.skipif(not (ROOT / "docs").is_dir(), reason="the source archive has no pictures")
+@pytest.mark.parametrize("name, run", [("result", "rainfall-run"), ("more", "two-cities-run")])
+def test_the_pictures_of_the_examples_are_what_the_tool_draws(name, run):
+    trace = load(ROOT / "examples" / f"{run}.json")
+    for theme in ("light", "dark"):
+        assert read(f"docs/{name}-{theme}.svg") == visual.draw(attribute(trace), trace).svg(theme)
 
 
 @pytest.mark.skipif(not (ROOT / "validation").is_dir(), reason="the source archive has no measurement")

@@ -20,8 +20,8 @@ from brillq_culprit import (
     shortlist,
     step_by_step,
 )
-from brillq_culprit.attribute import PRIORS
 from brillq_culprit.cli import main
+from brillq_culprit.ranking import PRIORS
 from brillq_culprit.signals import numbers
 from brillq_culprit.trace import Trace
 from brillq_culprit.visual import draw
@@ -290,13 +290,10 @@ def test_without_evidence_the_step_is_called_a_possible_cause():
     trace = chat(("user", "Book a table"), ("Planner", "I will ask the caller."), ("Caller", "The table is booked."))
     result = attribute(trace)
     assert (result.step, result.agent, result.method) == (1, "Planner", "fallback")
-    assert result.reason == "no evidence of failure in the trace; first contribution of Planner"
-    assert result.to_text(trace).startswith("Possible cause: 1 (Planner)") and "Share of evidence" not in result.to_text(trace)
+    assert result.reason == "no evidence in the log, but a usual place of mistakes: first contribution of Planner"
+    assert result.to_text(trace).startswith("Possible cause: 1 (Planner)")
     picture = draw(result, trace).svg("light")
-    assert "Nothing in the log shows a mistake." in picture and "was lost" not in picture and "builds on the mistake" not in picture
-    failed = chat(("user", "go"), ("Coder", "running"), ("Computer_terminal", "Error: x"))
-    assert attribute(failed).to_text(failed).startswith("Possible cause: 1 (Coder)")
-    assert "The evidence is weak." in draw(attribute(failed), failed).svg("light")
+    assert "Nothing in the log shows a mistake there." in picture and "what follows may build on it" in picture and "builds on the mistake" not in picture
 
 
 def test_an_ignored_failure_names_the_last_tool_result_however_far_back_it_is():
@@ -333,7 +330,8 @@ def test_arguments_and_code_are_not_claims():
     trace = from_messages([
         {"role": "user", "content": "go"},
         {"role": "assistant", "content": None, "tool_calls": [
-            {"id": "1", "function": {"name": "search", "arguments": '{"q": "placeholder", "limit": 50, "timeout": 30}'}}]}])
+            {"id": "1", "function": {"name": "search", "arguments": '{"q": "placeholder", "limit": 50, "timeout": 30}'}}]},
+        {"role": "tool", "tool_call_id": "1", "content": "found"}])
     assert kinds(trace) == set()
     assert kinds(chat(("user", "go"), ("Coder", "```python\nx = [111, 222, 333]\nprint('exitcode: 1')\n```"))) == set()
     assert kinds(chat(("user", "go"), ("Coder", "```python\nx = [111, 222, 333]"))) == set()
