@@ -149,21 +149,24 @@ def _main(argv: list[str] | None = None) -> int:
                    help="tool that returns nothing when all is well; * stands for any characters (repeatable)")
     p.add_argument("--tool-agent", action="append", default=[], help="agent that only runs tools (repeatable)")
     p.add_argument("--judge", help="module:function taking a prompt and returning the model's answer")
-    p.add_argument("--protocol", choices=sorted(PROTOCOLS), default="shortlist")
+    p.add_argument("--protocol", choices=sorted(PROTOCOLS), default="shortlist",
+                   help="how the judge is asked (default: shortlist, about the most probable steps only)")
     p.add_argument("--top", type=int, default=3, metavar="N", help="how many causes to list (default 3)")
     fmt = p.add_mutually_exclusive_group()
-    fmt.add_argument("--json", action="store_true")
-    fmt.add_argument("--markdown", action="store_true")
+    fmt.add_argument("--json", action="store_true", help="print JSON")
+    fmt.add_argument("--markdown", action="store_true", help="print Markdown, for a pull request or an issue")
 
     report_option(p)
 
     p = sub.add_parser("bench", help="measure a method on the Who&When benchmark")
     p.add_argument("folder", help="the Who&When folder of github.com/mingyin1/Agents_Failure_Attribution")
-    p.add_argument("--split", choices=["dev", "test", "all"], default="test")
-    p.add_argument("--method", default="signals", choices=["signals", *sorted(BASELINES), *sorted(PROTOCOLS)])
+    p.add_argument("--split", choices=["dev", "test", "all"], default="test",
+                   help="which half of the runs: test (default), dev, by which the rules were made, or all")
+    p.add_argument("--method", default="signals", choices=["signals", *sorted(BASELINES), *sorted(PROTOCOLS)],
+                   help="signals: Culprit without a language model (default); two simple rules; or how a --judge is asked")
     p.add_argument("--judge", help="module:function for the judge protocols")
     p.add_argument("--with-truth", action="store_true", help="give the correct answer to the method")
-    p.add_argument("--json", action="store_true")
+    p.add_argument("--json", action="store_true", help="print JSON")
 
     args = parser.parse_args(argv)
     return {"analyze": _analyze, "bench": _bench}[args.cmd](args)
