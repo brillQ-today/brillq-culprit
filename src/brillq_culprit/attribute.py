@@ -8,13 +8,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._console import one_line
 from .ranking import Candidate, candidates
 from .signals import find
 from .trace import Trace
 
 CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 CAUSES = 3
-HIGH, MEDIUM = 0.5, 0.25  # from these probabilities on, the confidence is high, if the log shows evidence too, or medium
+HIGH, MEDIUM = 0.5, 0.25  # from these probabilities on, the confidence is high, if the log has strong evidence too, or medium
 
 
 def printable(text: str) -> str:
@@ -22,18 +23,24 @@ def printable(text: str) -> str:
     return CONTROL.sub("", text)
 
 
+def _flat(text: str) -> str:
+    """Text from a log without its line breaks, so that none of it stands on a line of its own."""
+    return " ".join(printable(text).split())
+
+
 def where(trace: Trace | None, step: int) -> str:
     """" (message 7 of the log)" when tool calls make step numbers differ from message numbers, " (span 53995c3f)" in
     a log of spans."""
     meta = trace.steps[step].meta if trace is not None and 0 <= step < len(trace) else {}
     if meta.get("span"):
-        return f" (span {meta['span']})"
+        return f" (span {one_line(meta['span'])})"
     return "" if meta.get("message", step) == step else f" (message {meta['message']} of the log)"
 
 
 @dataclass
 class Attribution:
-    """The verdict on a failed run. ``candidates`` holds every turn of the run, the most probable cause first."""
+    """The verdict on a failed run. ``candidates`` holds every turn of the run, the most probable cause first. ``note``
+    says what a reader has to know about the verdict, as when a judge was asked and gave no answer."""
 
     agent: str | None
     step: int | None
@@ -42,6 +49,7 @@ class Attribution:
     candidates: list[Candidate] = field(default_factory=list)
     agent_shares: dict[str, float] = field(default_factory=dict)  # how likely it is that the run was lost by an agent
     confidence: str = "low"
+    note: str = ""
 
     @property
     def causes(self) -> list[Candidate]:
@@ -50,8 +58,8 @@ class Attribution:
 
     @property
     def label(self) -> str:
-        """"Decisive step" when it is more likely than not that the run was lost there and the log shows evidence of it
-        (confidence "high"), else "Possible cause"."""
+        """"Decisive step" when it is more likely than not that the run was lost there and the log has strong evidence of
+        it: a proof, or two kinds of evidence that agree (confidence "high"). Else "Possible cause"."""
         return "Decisive step" if self.confidence == "high" else "Possible cause"
 
     @property
@@ -62,7 +70,7 @@ class Attribution:
     def to_dict(self) -> dict[str, Any]:
         return {"agent": self.agent, "step": self.step, "label": self.label, "confidence": self.confidence,
                 "probability": round(self.probability, 3), "probability_of_causes": round(sum(c.probability for c in self.causes), 3),
-                "reason": self.reason, "method": self.method,
+                "reason": self.reason, "method": self.method, "note": self.note,
                 "causes": [{"rank": n, **c.to_dict()} for n, c in enumerate(self.causes, 1)],
                 "agent_shares": {k: round(v, 3) for k, v in self.agent_shares.items()},
                 "candidates": [c.to_dict() for c in self.candidates if c.signals]}
@@ -70,19 +78,21 @@ class Attribution:
     def to_text(self, trace: Trace | None = None, limit: int = CAUSES) -> str:
         if self.step is None:
             return "No responsible step found."
-        lines = [f"{self.label}: {self.step} ({self.agent})", f"Confidence: {self.confidence}, {self.why_so_sure()}"]
-        lines += textwrap.wrap(f"Why: {self.reason}", 92, subsequent_indent="     ")
+        lines = [f"{self.label}: {self.step} ({one_line(self.agent)})", f"Confidence: {self.confidence}, {self.why_so_sure()}"]
+        if self.note:
+            lines += textwrap.wrap(f"Note: {_flat(self.note)}", 92, subsequent_indent="      ")
+        lines += textwrap.wrap(f"Why: {_flat(self.reason)}", 92, subsequent_indent="     ")
         if trace is not None and 0 <= self.step < len(trace):
-            excerpt = " ".join(printable(trace.steps[self.step].content).split())[:240]
+            excerpt = _flat(trace.steps[self.step].content)[:240]
             lines += textwrap.wrap(f"Step {self.step}{where(trace, self.step)}: {excerpt}", 92, subsequent_indent="     ")
         if self.candidates:
             lines += ["", "Most probable causes:"]
             causes = self.causes
             for n, c in enumerate([*causes, *(c for c in self.candidates if c not in causes)][:limit], 1):
-                lines.append(f"  {n}. step {c.step}{where(trace, c.step)}, {c.agent}: {c.probability:.0%}")
-                lines += textwrap.wrap(c.why, 92, initial_indent="     ", subsequent_indent="     ")
+                lines.append(f"  {n}. step {c.step}{where(trace, c.step)}, {one_line(c.agent)}: {c.probability:.0%}")
+                lines += textwrap.wrap(_flat(c.why), 92, initial_indent="     ", subsequent_indent="     ")
         if len(self.agent_shares) > 1:
-            shares = ", ".join(f"{a} {v:.0%}" for a, v in sorted(self.agent_shares.items(), key=lambda x: -x[1]))
+            shares = ", ".join(f"{one_line(a)} {v:.0%}" for a, v in sorted(self.agent_shares.items(), key=lambda x: -x[1]))
             lines += textwrap.wrap(f"By agent: {shares}", 92, subsequent_indent="  ")
         return printable("\n".join(lines))
 
@@ -120,4 +130,4 @@ def attribute(trace: Trace, ground_truth: str | None = None, *, expected_calls: 
     method = "without texts" if 2 * untold >= len(ranked) else "signals" if any(c.evidence for c in ranked) else "fallback"
     return Attribution(first.agent, first.step, first.why, method, ranked, shares,
                        "low" if method == "without texts" or first.probability < MEDIUM else
-                       "high" if first.probability >= HIGH and first.evidence else "medium")
+                       "high" if first.probability >= HIGH and first.strength == 2 else "medium")

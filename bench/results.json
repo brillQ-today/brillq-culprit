@@ -3,71 +3,71 @@
   "results": {
     "Algorithm-Generated with ground truth": {
       "cases": 65,
-      "agent_accuracy": 0.6615,
+      "agent_accuracy": 0.661538,
       "agent_ci95": [
-        0.5404,
-        0.7647
+        0.540381,
+        0.764667
       ],
-      "step_accuracy": 0.4615,
+      "step_accuracy": 0.461538,
       "step_ci95": [
-        0.3459,
-        0.5815
+        0.345901,
+        0.581468
       ],
-      "step_accuracy_within_1": 0.5538,
-      "first_three_accuracy": 0.7538,
-      "random_agent": 0.4077,
-      "random_step": 0.1208
+      "step_accuracy_within_1": 0.553846,
+      "first_three_accuracy": 0.769231,
+      "random_agent": 0.407692,
+      "random_step": 0.120769
     },
     "Algorithm-Generated without ground truth": {
       "cases": 65,
-      "agent_accuracy": 0.6,
+      "agent_accuracy": 0.615385,
       "agent_ci95": [
-        0.4786,
-        0.7103
+        0.49384,
+        0.724052
       ],
       "step_accuracy": 0.4,
       "step_ci95": [
-        0.2897,
-        0.5214
+        0.289718,
+        0.521442
       ],
-      "step_accuracy_within_1": 0.5231,
-      "first_three_accuracy": 0.7385,
-      "random_agent": 0.4077,
-      "random_step": 0.1208
+      "step_accuracy_within_1": 0.523077,
+      "first_three_accuracy": 0.753846,
+      "random_agent": 0.407692,
+      "random_step": 0.120769
     },
     "Hand-Crafted with ground truth": {
       "cases": 25,
       "agent_accuracy": 0.68,
       "agent_ci95": [
-        0.4841,
-        0.828
+        0.484099,
+        0.82795
       ],
-      "step_accuracy": 0.2,
+      "step_accuracy": 0.24,
       "step_ci95": [
-        0.0886,
-        0.3913
+        0.114962,
+        0.434301
       ],
-      "step_accuracy_within_1": 0.2,
+      "step_accuracy_within_1": 0.24,
       "first_three_accuracy": 0.44,
       "random_agent": 0.41,
-      "random_step": 0.0321
+      "random_step": 0.03212
     },
     "Hand-Crafted without ground truth": {
       "cases": 25,
-      "agent_accuracy": 0.64,
+      "agent_accuracy": 0.68,
       "agent_ci95": [
-        0.4452,
-        0.7975
+        0.484099,
+        0.82795
       ],
-      "step_accuracy": 0.2,
+      "step_accuracy": 0.24,
       "step_ci95": [
-        0.0886,
-        0.3913
+        0.114962,
+        0.434301
       ],
-      "step_accuracy_within_1": 0.2,
+      "step_accuracy_within_1": 0.24,
       "first_three_accuracy": 0.44,
       "random_agent": 0.41,
-      "random_step": 0.0321
+      "random_step": 0.03212
     }
   }
 }

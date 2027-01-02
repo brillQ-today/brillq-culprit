@@ -129,7 +129,8 @@ def test_judge_protocols():
     assert "Step 3 (agent DataResearcher)" in prompts[-1]
     result = shortlist(trace, picks_three)
     assert result.method == "shortlist" and result.step == 3 and len(prompts) == 2
-    assert shortlist(trace, lambda p: '{"agent": null, "step": null}').method == "shortlist+all-at-once"
+    answers = iter(['{"agent": null, "step": null}', '{"agent": "DataResearcher", "step": 3}'])  # none of these, then one of all
+    assert shortlist(trace, lambda p: next(answers)).method == "shortlist+all-at-once"
 
     def yes_at_three(prompt):
         return "YES, it invents values" if "Is step 3 " in prompt else "NO"

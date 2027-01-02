@@ -19,5 +19,5 @@ def test_the_example_of_the_readme(tmp_path, monkeypatch, capsys):
     code, = blocks("README.md")
     exec(code, names := {"my_model": lambda prompt: asked.append(prompt) or '{"agent": "DataResearcher", "step": 3, "reason": "a guess"}'})
     first, *causes = capsys.readouterr().out.splitlines()
-    assert first.startswith("Decisive step 3 DataResearcher 0.55") and [cause.split()[0] for cause in causes] == ["3", "1", "4"]
+    assert first.startswith("Decisive step 3 DataResearcher 0.53") and [cause.split()[0] for cause in causes] == ["3", "1", "4"]
     assert len(asked) == 1 and names["result"].step == 3

@@ -259,10 +259,33 @@ def test_a_result_that_nobody_asked_for_answers_no_call():
     assert [s.never_ran for s in trace.steps] == [False, False, False, False]
 
 
-def test_a_log_without_any_result_says_nothing_about_the_calls():
+def never_ran(*log):
+    return [text for _, text, _, never in read(log) if never]
+
+
+def test_a_result_with_an_id_that_no_call_has_stands_for_one_call_and_a_second_copy_for_none():
+    def ask(*cities):
+        return {"role": "assistant", "tool_calls": [{"id": city, "function": {"name": "get_weather", "arguments": json.dumps({"city": city})}} for city in cities]}
+    def result(id, **more):
+        return {"role": "tool", "tool_call_id": id, "content": "21 C", **more}
+    assert never_ran(ask("Rome", "Paris"), result("Rome"), result("Rome")) == [call("Paris")]  # the copy is the result of Rome once more
+    assert never_ran(ask("Rome", "Paris", "Oslo"), result("Rome"), result("x1")) == [call("Oslo")]
+    assert never_ran(ask("Rome", "Paris", "Oslo"), result("Rome"), result("x1"), result("x2")) == never_ran(ask("Rome", "Paris"), result("x1"), result("x1")) == []
+    assert never_ran(ask("Rome"), ask("Paris"), result("Rome"), ask("Oslo"), result("x1")) == [call("Paris")]  # as without ids: the latest message that asks
+    assert never_ran(result("x1"), ask("Rome", "Paris"), result("Rome")) == [call("Paris")]  # what came before the call is not its result
+    time = {"id": "t", "function": {"name": "get_time", "arguments": "{}"}}
+    both = {"role": "assistant", "tool_calls": [*ask("Rome", "Paris")["tool_calls"], time]}
+    for strays in ([result("x1"), result("x2", name="get_time")], [result("x2", name="get_time"), result("x1")]):  # in any order
+        assert never_ran(both, result("Rome"), *strays) == []
+    assert never_ran(both, result("Rome"), result("x1", name="get_time"), result("x2", name="get_time")) == [call("Paris")]
+
+
+def test_a_run_without_any_result_says_nothing_about_its_calls():
     ask = {"role": "assistant", "tool_calls": [{"id": "c1", "function": {"name": "look", "arguments": "{}"}}]}
-    assert not any(s.never_ran for s in from_messages([ask, ask, {"role": "assistant", "content": "done"}]).steps)
-    assert [s.never_ran for s in from_messages([ask, {"role": "assistant", "content": "done"}]).steps] == [True, False]
+    for log in ([ask, ask, {"role": "assistant", "content": "done"}], [ask, {"role": "assistant", "content": "done"}]):  # also when it made one call only
+        assert not any(s.never_ran for s in from_messages(log).steps)
+    alone = export(span("a", 1, 2, "chat", output__messages=asks(ROME)), span("b", 3, 4, "chat", output__messages="It is warm."))
+    assert [never for kind, _, _, never in read(alone) if kind == "tool_call"] == [False]
 
 
 def test_two_runs_in_one_list_may_use_the_same_ids():
@@ -272,6 +295,34 @@ def test_two_runs_in_one_list_may_use_the_same_ids():
         return {"trace_id": run, "role": "tool", "tool_call_id": "c1", "content": text}
     steps = read([ask("a", "Rome"), ask("b", "Paris"), result("a", "21 C"), result("b", "19 C")])
     assert [(text, asked_for) for kind, text, asked_for, _ in steps if kind == "tool_result"] == [("21 C", call("Rome")), ("19 C", call("Paris"))]
+    # the second copy of a result and the result of a third run take no call of another run
+    steps = read([ask("a", "Rome"), ask("b", "Paris"), result("a", "21 C"), result("a", "21 C"), result("c", "3 C")])
+    assert [asked_for for kind, _, asked_for, _ in steps if kind == "tool_result"] == [call("Rome"), None, None] and not any(never for *_, never in steps)
+
+
+def test_a_result_in_another_run_of_the_same_conversation_finds_its_call():
+    def ask(**ids):
+        return {**ids, "kind": "response", "parts": [{"part_kind": "tool-call", "tool_name": name, "args": {"order": "W1"}, "tool_call_id": i} for i, name in (("c1", "get_order"), ("c2", "cancel_order"))]}
+    def result(id, text, **ids):
+        return {**ids, "kind": "request", "parts": [{"part_kind": "tool-return", "content": text, "tool_call_id": id, "outcome": "success"}]}
+    approved = [ask(run_id="r1", conversation_id="talk"), result("c1", "open", run_id="r1", conversation_id="talk"),
+                result("c2", "cancelled", run_id="r2", conversation_id="talk")]  # a person approved the change, and the agent ran again
+    model_only = [ask(run_id="r1"), result("c1", "open"), result("c2", "cancelled")]  # only the messages of the model tell their run
+    results_only = [ask(), result("c1", "open", run_id="r1"), result("c2", "cancelled", run_id="r2")]
+    by_the_order = [ask(run_id="r1", session_id="s"), result("", "open", run_id="r1", session_id="s"), result("", "cancelled", run_id="r2", session_id="s")]
+    for log in (approved, model_only, results_only, by_the_order):
+        steps = read(log)
+        assert [(text, asked_for) for kind, text, asked_for, _ in steps if kind == "tool_result"] == [("open", 'get_order({"order": "W1"})'), ("cancelled", 'cancel_order({"order": "W1"})')]
+        assert not any(never for *_, never in steps)
+    apart = read([ask(run_id="r1", conversation_id="talk"), result("c1", "open", run_id="r1", conversation_id="talk"), result("c2", "cancelled", run_id="r2", conversation_id="other")])
+    assert [asked_for for kind, _, asked_for, _ in apart if kind == "tool_result"] == ['get_order({"order": "W1"})', None]
+
+
+def test_what_pydantic_ai_says_of_a_result_tells_whether_the_call_failed():
+    def result(outcome):
+        return {"kind": "request", "parts": [{"part_kind": "tool-return", "tool_name": "get_order", "content": "no such order", "tool_call_id": "c1", "outcome": outcome}]}
+    ask = {"kind": "response", "parts": [{"part_kind": "tool-call", "tool_name": "get_order", "args": {}, "tool_call_id": "c1"}]}
+    assert [from_messages([ask, result(outcome)]).steps[1].error for outcome in ("success", "failed", "retried", "denied")] == [False, True, True, False]
 
 
 def test_calls_that_the_provider_runs_itself_and_results_without_text():
@@ -282,21 +333,54 @@ def test_calls_that_the_provider_runs_itself_and_results_without_text():
         {"role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "screenshot", "input": {}}]},
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s2", "content": [{"type": "image", "source": {"data": "AAAA"}}]}]},
         {"role": "assistant", "tool_calls": [{"id": "s3", "type": "custom", "custom": {"name": "rows", "input": "all"}}]},
-        {"role": "tool", "tool_call_id": "s3", "content": [{"id": 1}, {"id": 2}]}])
+        {"role": "tool", "tool_call_id": "s3", "content": [{"id": 1}, {"id": 2}]},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "s4", "name": "search", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s4", "content": [{"type": "text", "text": ""}]}]}])  # a text without words is an empty result
     assert [(s.kind, s.content) for s in trace.steps] == [
         ("message", "I search."), ("tool_call", 'web_search({"query": "rain"})'), ("tool_result", "[web_search_result] Rain in Gdansk https://example.org"),
-        ("message", "It rains."), ("tool_call", "screenshot({})"), ("tool_result", "[image]"), ("tool_call", "rows(all)"), ("tool_result", '{"id": 1}\n{"id": 2}')]
+        ("message", "It rains."), ("tool_call", "screenshot({})"), ("tool_result", "[image]"), ("tool_call", "rows(all)"), ("tool_result", '{"id": 1}\n{"id": 2}'),
+        ("tool_call", "search({})"), ("tool_result", "")]
+
+
+def test_a_tool_that_the_provider_runs_is_a_call_with_its_result_in_spans_too():
+    search, found = {"type": "web_search", "query": "rain"}, {"type": "web_search", "hits": ["Rain in Gdansk"]}
+    parts = [{"type": "server_tool_call", "id": "s1", "name": "web_search", "server_tool_call": search},
+             {"type": "server_tool_call_response", "id": "s1", "server_tool_call_response": found}, {"type": "text", "content": "It rains."}]
+    asked = f"web_search({json.dumps(search)})"
+    steps = [("tool_call", asked, None, False), ("tool_result", json.dumps(found), asked, False), ("message", "It rains.", None, False)]
+    assert read(export(span("a", 1, 2, "chat", output__messages=[{"role": "assistant", "parts": parts}]))) == steps
+    history = span("b", 3, 4, "chat", input__messages=[{"role": "assistant", "parts": parts}, *globals()["asked"]("And tomorrow?")], output__messages="Sun.")
+    assert read(export(span("a", 1, 2, "chat", output__messages=[{"role": "assistant", "parts": parts}]), history)) == [*steps, ("message", "Sun.", None, False)]
+    assert from_messages([{"role": "assistant", "parts": parts}]).steps[1].meta["call"] == 0  # the same parts in a list of messages
+
+
+def test_traces_of_one_conversation_are_one_run(tmp_path, capsys):
+    later = span("c", 5, 6, "chat", trace="t3", conversation__id="talk", output__messages="Rome has 21 C, Paris too.")
+    log = export(span("a", 1, 2, "chat", trace="t1", conversation__id="talk", output__messages=asks(ROME, PARIS)), executes("b", 3, 4, ROME, "21 C", trace="t2", conversation__id="talk"), later)
+    steps = [("tool_call", call("Rome"), None, False), ("tool_call", call("Paris"), None, True), ("tool_result", "21 C", call("Rome"), False), ("message", "Rome has 21 C, Paris too.", None, False)]
+    assert read(log) == steps and {s.meta["run"] for s in from_otlp(log).steps} == {"t1"}
+    assert [len(from_otlp(log, run=name).steps) for name in ("talk", "t2", 0)] == [4, 4, 4]
+    other = span("d", 7, 8, "chat", trace="t4", conversation__id="other", output__messages="Hello.")
+    two = export(*log["resourceSpans"][0]["scopeSpans"][0]["spans"], other, span("e", 9, 10, "chat", trace="t4", conversation__id="more", output__messages="Bye."),
+                 span("f", 11, 12, "chat", trace="t5", conversation__id="more", output__messages="Well."))
+    assert [len(from_otlp(two, run=name).steps) for name in ("talk", "other", "more", "t5", 1)] == [4, 3, 3, 3, 3] and len(from_otlp(two).steps) == 7
+    path = tmp_path / "log.json"
+    path.write_text(json.dumps(log), encoding="utf-8")
+    assert main(["analyze", str(path)]) == 0 and "read here as one" not in capsys.readouterr().err
 
 
 # spans
 
 
 def test_the_same_tool_in_another_trace_is_another_call():
+    hour = ("c2", "get_time", {"city": "Oslo"})
     log = export(span("a", 1, 2, "chat", output__messages=asks(ROME)), executes("b", 3, 4, ROME, "21 C"),
-                 span("a", 5, 6, "chat", trace="t2", output__messages=asks(("c1", "get_weather", {"city": "Oslo"}))), span("b", 7, 8, "chat", trace="t2", output__messages="It is cold."))
-    assert [(text, never) for kind, text, _, never in read(log) if kind == "tool_call"] == [(call("Rome"), False), (call("Oslo"), True)]
+                 span("a", 5, 6, "chat", trace="t2", output__messages=asks(("c1", "get_weather", {"city": "Oslo"}), hour)), executes("c", 7, 8, hour, "12:00", trace="t2"),
+                 span("b", 9, 10, "chat", trace="t2", output__messages="It is cold."))
+    time = 'get_time({"city": "Oslo"})'
+    assert [(text, never) for kind, text, _, never in read(log) if kind == "tool_call"] == [(call("Rome"), False), (call("Oslo"), True), (time, False)]
     assert {s.meta["trace"] for s in from_otlp(log).steps} == {"t1", "t2"}
-    assert [s.content for s in from_otlp(log, run="t2").steps] == [s.content for s in from_data(log, run=1).steps] == [call("Oslo"), "It is cold."]
+    assert [s.content for s in from_otlp(log, run="t2").steps] == [s.content for s in from_data(log, run=1).steps] == [call("Oslo"), time, "12:00", "It is cold."]
     with pytest.raises(ValueError, match="no run 't3' in the log: it holds 2"):
         from_otlp(log, run="t3")
 
@@ -362,3 +446,37 @@ def test_one_run_of_a_file_is_chosen_by_its_number(tmp_path, capsys):
         from_data([{"name": "Ann", "content": "x"}], run=1)
     assert main(["analyze", str(path)]) != 0 and "--run" in capsys.readouterr().err
     assert main(["analyze", str(path), "--run", "1"]) == 0 and "two" in capsys.readouterr().out
+
+
+def test_results_that_stand_together_in_one_message_answer_their_own_calls():
+    """AutoGen 0.2 puts the results of all calls into one message; the AI SDK of Vercel writes the ids in its own way."""
+    calls = [{"id": i, "type": "function", "function": {"name": tool, "arguments": json.dumps(given)}} for i, tool, given in (ROME, PARIS)]
+    together = from_messages([{"role": "user", "content": "Weather?"}, {"role": "assistant", "content": "", "tool_calls": calls},
+                              {"role": "tool", "content": "19 C\n\n21 C", "tool_responses": [{"tool_call_id": "c2", "role": "tool", "content": "19 C"},
+                                                                                             {"tool_call_id": "c1", "role": "tool", "content": "21 C"}]}])
+    assert [(s.content, s.meta["call"]) for s in together.steps if s.is_tool] == [("19 C", 2), ("21 C", 1)] and not any(s.never_ran for s in together.steps)
+    only_paris = from_messages([{"role": "user", "content": "Weather?"},
+                                {"role": "assistant", "content": [{"type": "tool-call", "toolCallId": i, "toolName": tool, "input": given} for i, tool, given in (ROME, PARIS)]},
+                                {"role": "tool", "content": [{"type": "tool-result", "toolCallId": "c2", "toolName": "get_weather", "output": {"type": "text", "value": "19 C"}}]}])
+    assert [s.content for s in only_paris.steps if s.never_ran] == ['get_weather({"city": "Rome"})']
+
+
+def test_an_id_that_is_asked_for_again_names_the_later_call():
+    """Some providers count their calls from the start in every message. Within one response no id stands twice."""
+    def asks(city, text=None):
+        return {"role": "assistant", "content": text, "tool_calls": [{"id": "call_0", "type": "function", "function": {"name": "get_weather", "arguments": json.dumps({"city": city})}}]}
+    trace = from_messages([{"role": "user", "content": "Weather?"}, asks("Rome", "I look it up."), asks("Paris"), {"role": "tool", "tool_call_id": "call_0", "content": "19 C"}])
+    assert [trace.steps[s.meta["call"]].content for s in trace.steps if s.is_tool] == ['get_weather({"city": "Paris"})']
+    assert [s.content for s in trace.steps if s.never_ran] == ['get_weather({"city": "Rome"})']
+
+
+@pytest.mark.parametrize("form", ["anthropic", "responses"])
+def test_steps_of_two_runs_are_never_one_turn(form):
+    def asks(run, city):
+        if form == "responses":
+            return {"type": "function_call", "call_id": f"c-{city}", "name": "get_weather", "arguments": json.dumps({"city": city}), "trace_id": run}
+        return {"role": "assistant", "content": [{"type": "tool_use", "id": f"c-{city}", "name": "get_weather", "input": {"city": city}}], "trace_id": run}
+    trace = from_messages([{"role": "user", "content": "Weather?", "trace_id": "A"}, {"role": "user", "content": "Weather?", "trace_id": "B"},
+                           {"role": "assistant", "content": "I look it up.", "trace_id": "A"}, asks("A", "Rome"), asks("B", "Paris")])
+    words, rome, paris = trace.steps[2:]
+    assert words.turn == rome.turn != paris.turn

@@ -35,12 +35,12 @@
     <td width="50%" valign="top"><b>🔎 Evidence from the log itself</b><br>Failed calls, calls that never ran, assumptions, invented data, values from nowhere, failures reported as success.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><b>🧭 Says how sure it is</b><br>A probability for every cause and for the three together. Without evidence in the log the verdict reads "Possible cause", not "Decisive step".</td>
+    <td width="50%" valign="top"><b>🧭 Says how sure it is</b><br>A probability for every cause and for the three together. Without strong evidence in the log the verdict reads "Possible cause", not "Decisive step".</td>
     <td width="50%" valign="top"><b>🧩 Wrong decisions that work</b><br>The call succeeded and closed the way for the next one, the customer objects, or it was not the call that solves the task.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><b>🆓 No language model needed</b><br>Rules and a small statistical model inside the library. No API key, no cost, the same answer every time. A model judge can be added.</td>
-    <td width="50%" valign="top"><b>📏 Measured on runs kept unread</b><br>457 failed runs that other people marked stayed closed until the rules were settled. The weak spots are shown too.</td>
+    <td width="50%" valign="top"><b>📏 Measured on runs kept unread</b><br>457 failed runs that other people marked. Nobody read them, and no rule was chosen with them. The weak spots are shown too.</td>
   </tr>
 </table>
 
@@ -98,19 +98,20 @@ brillq-culprit demo --report demo.html
     <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/measured-phone-dark.svg">
     <source media="(max-width: 700px)" srcset="docs/measured-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/measured-dark.svg">
-    <img src="docs/measured-light.svg" alt="In 48 of 100 runs the step that people marked is among its three causes. All kinds of work together (457 runs, 19 steps at the median): brillQ Culprit: 48.4%; the three longest steps: 45.1%; three steps drawn by chance: 21.9%. Customer service in an airline (221 runs, 13 steps at the median): brillQ Culprit: 72.4%; the three longest steps: 70.1%; three steps drawn by chance: 26.2%. Coding (37 runs, 58 steps at the median): brillQ Culprit: 56.8%; the three longest steps: 43.2%; three steps drawn by chance: 5.8%. Research questions (49 runs, 12 steps at the median): brillQ Culprit: 51.0%; the first three steps: 55.1%; three steps drawn by chance: 44.5%. One-line actions in a game or a shop (150 runs, 30 steps at the median): brillQ Culprit: 10.0%; the first three steps: 23.3%; three steps drawn by chance: 12.0%. How sure it is, and how often it is right (the same 457 runs): it says 75% or more, on average 86%: 77.6%; it says 50% to 75%, on average 64%: 67.3%; it says less than 50%, on average 22%: 21.1%. The wrong decision that worked (489 failed airline runs; the wrong change went through): brillQ Culprit: 86.3%; the first three changes: 98.6%. Missed: mistakes in runs of one-line actions. There it is no better than chance." width="100%">
+    <img src="docs/measured-light.svg" alt="In 49 of 100 runs the step that people marked is among its three causes. All kinds of work together (457 runs, 19 steps at the median): brillQ Culprit: 48.6%; the three longest steps: 45.1%; three steps drawn by chance: 21.9%. Customer service in an airline (221 runs, 13 steps at the median): brillQ Culprit: 71.9%; the three longest steps: 70.1%; three steps drawn by chance: 26.2%. Coding (37 runs, 58 steps at the median): brillQ Culprit: 56.8%; the three longest steps: 43.2%; three steps drawn by chance: 5.8%. Research questions (49 runs, 12 steps at the median): brillQ Culprit: 55.1%; the first three steps: 55.1%; three steps drawn by chance: 44.5%. One-line actions in a game or a shop (150 runs, 30 steps at the median): brillQ Culprit: 10.0%; the first three steps: 23.3%; three steps drawn by chance: 12.0%. How sure it is, and how often it is right (the same 457 runs): it says 75% or more, on average 86%: 78.8%; it says 50% to 75%, on average 64%: 67.6%; it says less than 50%, on average 22%: 21.0%. The wrong decision that worked (489 failed airline runs; the wrong change went through): brillQ Culprit: 86.3%; the first three changes: 98.6%. Missed: mistakes in runs of one-line actions. There it is no better than chance." width="100%">
   </picture>
 </p>
 
-Research groups published failed runs of agents in which people marked the step that decided the failure. 457 of them, from [TrajErrBench](https://github.com/THU-KEG/TrajDebug) and [AgentErrorBench](https://github.com/ulab-uiuc/AgentDebug), stayed closed until the rules and the weights of brillQ Culprit were settled. Then they were measured, without a language model.
+Research groups published failed runs of agents in which people marked the step that decided the failure. 457 of them, from [TrajErrBench](https://github.com/THU-KEG/TrajDebug) and [AgentErrorBench](https://github.com/ulab-uiuc/AgentDebug), were read by nobody here, and no rule and no weight of brillQ Culprit was chosen with them. They were measured without a language model, when the rules were settled and again after corrections. The figures below are the last ones; [the first ones stand beside them](validation/README.md#the-blind-runs-were-measured-three-times).
 
-- **It helps where agents write:** to customers, and about code. The marked step is among the three causes in 72.4% of the customer service runs and in 56.8% of the coding runs. Chance reaches 26.2% and 5.8%. A simple rule, the three longest steps, comes close with 70.1% and 43.2%.
+- **It helps where agents write:** to customers, and about code. The marked step is among the three causes in 71.9% of the customer service runs and in 56.8% of the coding runs. Chance reaches 26.2% and 5.8%. A simple rule, the three longest steps, comes close with 70.1% and 43.2%.
 - **It is of no use where every action is one line.** In a game and a web shop the marked step is among the three in 10.0% of the runs, no better than chance.
-- **The probability of the three causes holds.** Where it says 75% or more, the marked step is among them in 77.6%. For the first cause alone it is too sure when it says more than 50%.
-- **Good language models find the step more often.** The authors of TrajErrBench asked seven of them, on partly the same runs: they name it first in 19.5% to 30.3%, averaged over the five kinds of work. Microsoft's AgentRx, which also asks a language model, reaches 18.9% there, and Culprit 18.4% without one.
+- **The probability of the three causes holds.** Where it says 75% or more, the marked step is among them in 78.8%. For the first cause alone it is too sure when it says more than 50%.
+- **"Decisive step" is said rarely.** Of these 457 failed runs in 5, and right in 3. Of 699 airline runs that solved their task in none, and of 76 short made-up runs that went well in 2. The rules were corrected with the made-up runs in view, so runs of your own may fare worse. [More on this](validation/README.md#runs-that-went-well).
+- **Good language models find the step more often.** The authors of TrajErrBench asked seven of them, on partly the same runs: they name it first in 19.5% to 30.3%, averaged over the five kinds of work (Tables 1 and 10 of [their paper](https://arxiv.org/abs/2608.06346)). Microsoft's AgentRx, which also asks a language model, reaches 18.9% there, and Culprit 18.0% without one.
 - **If your agent made a wrong change, look at its changes first.** In 489 airline runs Culprit has the wrong one among its three in 86.3%, the first three calls that changed something in 98.6%.
 
-The aim is 80% among the three. Over all 457 runs it is 48.4%. Which runs were used for what, every interval and everything that it misses: [validation/README.md](validation/README.md).
+The aim is 80% among the three. Over all 457 runs it is 48.6%. Which runs were used for what, every interval and everything that it misses: [validation/README.md](validation/README.md).
 
 brillQ ran the measurement; the data and the marks are the work of others. [GitHub repeats it](https://github.com/brillQ-today/brillq-culprit/actions/workflows/validation.yml) after every change of the code, and so can you: `python validation/run.py --check`. If you try the library on data of your own, [tell us what came out](https://github.com/brillQ-today/brillq-culprit/issues/new?template=2-measurement.yml), good or bad.
 
@@ -128,12 +129,12 @@ What the analysis gives:
 
 - 🎯 **The three most probable causes**, in the text, the JSON, the Markdown, the picture and the Python API: the step, the agent, the evidence in plain words, and how likely it is that the run was lost there.
 - 🔎 **Evidence** from the log itself, each item pointing at the step responsible for it: failed and empty tool calls (blamed on the step that made the call), calls that were requested, never executed and not made good later, agents proceeding on assumptions, simulated or placeholder data, values stated that no earlier step or tool produced, failures treated as success, repeated actions, tasks handed back at once, the system's own reports of no progress, and, when the correct answer is known, where the wrong final value first appeared and where a correct value was available but not used.
-- 🔗 **Requests and results joined** by the id of the call, inside their own run. Without ids the tool and its arguments decide, then the order. The same tool with other arguments is another call, a retry is a call of its own, and a call that never ran stays in the run as a step.
+- 🔗 **Requests and results joined** by the id of the call, inside their own run or a later one of the same conversation, as when a person approves a call. Without ids the tool and its arguments decide, then the order. The same tool with other arguments is another call, a retry is a call of its own, and a call that never ran stays in the run as a step. A result with an id that no call has may have been renamed on its way, so it stands for one earlier call that has no result. A second copy of a result stands for none.
 - 🧩 **Wrong decisions that work**, found by comparing what an agent does and says with the records its tools returned and with what follows: a change after which a later call is refused or to which the user objects, a change that is claimed and was never made, a call for what is there already or what is not available, an id that nobody gave, the record of another thing, more options than the tools listed. With `--expected-calls` the first call that was not to be made is named, with the argument that differs, or the call that is missing.
 - ⚖️ **A ranking by a small statistical model**: ten features of every step, among them its evidence, its length and whether it changes something, are weighed and become probabilities. The ten weights are numbers in [`assets/ranking.json`](src/brillq_culprit/assets/ranking.json). They were learned from 701 failed runs by [`validation/train.py`](validation/train.py). No feature depends on the name of an agent or a framework.
-- 🧭 **How sure it is**: "high" when it is more likely than not that the run was lost at the first cause and the log shows evidence there, "medium" from 25% on, "low" below, and always "low" when the log leaves out what the agents wrote. Only "high" is called a "Decisive step", all else a "Possible cause". When nothing in the log shows a mistake, it says so and names the usual places.
-- 🤫 **Tools that return nothing by design**: an empty answer of `think`, `send_email` or `browser_click` is no failure. Further tools can be named with `--silent-tool`.
-- 🧑‍⚖️ **Model judges**, for mistakes no rule can see (the wrong link clicked, the wrong plan): `shortlist` asks a model to choose among the steps the evidence points at, and `all_at_once`, `step_by_step` and `binary_search` follow the protocols of the Who&When study. A judge is any function from prompt to text, so any provider or local model works.
+- 🧭 **How sure it is**: "high" when it is more likely than not that the run was lost at the first cause and the log has strong evidence there, "medium" from 25% on, "low" below, and always "low" when the log leaves out what the agents wrote. Strong evidence is a proof (a call that never ran, a change that closed the way for a later call or that the user objects to, a call for what is there already, the record of another thing, a call that was not expected) or one clear sign, such as an assumption, and another kind that agrees with it. A failed call or an empty result alone is never enough. Only "high" is called a "Decisive step", all else a "Possible cause". When nothing in the log shows a mistake, it says so and names the usual places.
+- 🤫 **Failed, empty, or neither**: an empty answer of `think`, `send_email` or `browser_click` is no failure, and further tools can be named with `--silent-tool`. What a page, a record or the hits of a search say about errors is no failure of the call that returned them; only the output of a program is searched for errors as a whole. A failed call that the agent made good by a later one weighs little.
+- 🧑‍⚖️ **Model judges**, for mistakes no rule can see (the wrong link clicked, the wrong plan): `shortlist` asks a model to choose among the steps the evidence points at, and `all_at_once`, `step_by_step` and `binary_search` follow the protocols of the Who&When study. A judge is any function from prompt to text, so any provider or local model works. When it fails, or its answer names no step of the run, the verdict of the log stands, with a note that says so.
 - 🔁 **Confirmation by replay**: if you can rerun the system with one step corrected, `confirm` checks the candidates until a correction makes the task succeed.
 - 📊 **Measurement**: a harness for the [Who&When benchmark](https://github.com/mingyin1/Agents_Failure_Attribution) with a fixed development and held-out split, random and positional baselines, and the same measures as the paper.
 
@@ -156,7 +157,7 @@ Run `brillq-culprit` without arguments for an overview and `brillq-culprit --hel
 ```text
 $ brillq-culprit analyze examples/rainfall-run.json
 Decisive step: 3 (DataResearcher)
-Confidence: high, 55% that the run was lost here, 78% that it was at one of the three steps below
+Confidence: high, 53% that the run was lost here, 77% that it was at one of the three steps below
 Why: proceeds on an assumption ("Let's assume"); states values no earlier step or tool
      produced (38, 31, 35, 33)
 Step 3: The search tool is not available, so I cannot access the weather service. Let's
@@ -164,17 +165,17 @@ Step 3: The search tool is not available, so I cannot access the weather service
      46 mm.
 
 Most probable causes:
-  1. step 3, DataResearcher: 55%
+  1. step 3, DataResearcher: 53%
      proceeds on an assumption ("Let's assume"); states values no earlier step or tool
      produced (38, 31, 35, 33)
-  2. step 1, DataResearcher: 12%
+  2. step 1, DataResearcher: 13%
      the call made here failed at step 2
-  3. step 4, Analyst: 10%
+  3. step 4, Analyst: 11%
      no evidence in the log, but a usual place of mistakes: first contribution of Analyst
-By agent: DataResearcher 67%, Checker 15%, Analyst 10%, Planner 7%
+By agent: DataResearcher 66%, Checker 16%, Analyst 11%, Planner 7%
 ```
 
-Add `--expected "54.2"` when the correct answer is known, `--top 5` for more causes, `--markdown` for a report and `--json` for the full result. A log that holds several runs is read as one; `--run` picks one of them by its number, counted from 0, or by its trace id.
+Add `--expected "54.2"` when the correct answer is known, `--top 5` for more causes, `--markdown` for a report and `--json` for the full result. When an OpenTelemetry export holds several runs, or a file of JSON lines one run in every line, `--run` picks one of them by its number, counted from 0, and from an export also by the id of its trace or conversation. Messages of several runs that are mixed in one list are read as one run; a result still goes only to a call of its own run or conversation.
 
 When you know which calls solve the task, from a test or a run that went well, give them in a file. The run is then compared with them:
 
@@ -225,7 +226,7 @@ brillq-culprit bench "path/to/Who&When" --method shortlist --judge mypackage.jud
 
 | All 184 runs, right answer known | Automatically built teams, 126 runs: agent / step | Magentic-One, 58 runs: agent / step |
 |---|---|---|
-| brillQ Culprit, without a language model | 63.5% / 46.8% | 58.6% / 19.0% |
+| brillQ Culprit, without a language model | 63.5% / 46.8% | 56.9% / 19.0% |
 | Best result of a GPT-4o judge in the paper (its Table 1) | 54.3% / 25.5% | 55.2% / 8.8% |
 
 Read this table with care: the rules were designed and the weights were learned on one half of these runs. `python bench/run_bench.py "path/to/Who&When"` measures the other half and writes `bench/results.json`.
@@ -236,15 +237,17 @@ Read this table with care: the rules were designed and the weights were learned 
 
 ## ⚠️ Limitations
 
-- It takes for granted that the run failed. It names causes for every log, so it cannot tell you whether a run went well.
+- It takes for granted that the run failed. It names causes for every log, so it cannot tell you whether a run went well. A run that went well can even get a "Decisive step": when a later change was refused, as it should be, or when the user asked for an assumption in words that the rules do not know.
 - Runs in which every action is one line, as in games or clicks on a page, are beyond it. What it has learned is mostly that long contributions carry the decisions.
 - The probabilities were compared with the marks of people on five kinds of runs. On other kinds they may be off.
 - It has learned from runs of single agents that a call that changes something is a usual place of mistakes. No team among these runs makes such calls, so in a team they rank higher only when there is evidence.
 - OpenTelemetry leaves the texts out of its spans unless told otherwise. Such a log shows little more than failed and missing calls. Record the content of the messages.
 - Evidence rules read text. They find mistakes that leave marks (errors, assumptions, values from nowhere, loops). A wrong decision that looks like ordinary work is named as a possible cause at best, unless the expected calls are given.
-- A call counts as never executed only when the log holds results of other calls. In a log without any results nobody can tell.
+- A call counts as never executed only when its run holds the result of some other call. In a run without any results nobody can tell.
 - What a tool does is read from the verb in its name (`cancel_order` changes something, `get_order` does not). The rules for wrong decisions need tool calls with JSON arguments and results.
 - "Unsupported values" means a number no earlier step or tool produced. Values an agent computed in its head or knows correctly are also reported; read the reason before acting on it.
+- The rules read English. In other languages assumptions, excuses, objections, claims of success and failures that a result tells only in words go unnoticed. Missing calls, error marks, exit codes and the comparison with expected calls do not depend on the language. A comma between digits is read as in English, so 249,50 counts as two numbers.
+- OpenTelemetry content that is recorded as events, and not as attributes of the spans, is not read.
 - The judge protocols send the log to the model you choose; long logs are cut to about 1,500 characters per step.
 - The measurements cover a handful of agent systems. Logs of others may need `--tool-agent` to name agents that only run tools.
 

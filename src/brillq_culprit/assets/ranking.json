@@ -9,15 +9,15 @@
   "tau2-bench, shop, wrong change": "156 runs of https://github.com/sierra-research/tau2-bench at 9826b62bc1ef"
  },
  "weights": {
-  "length": 5.935,
-  "length in a team": -3.86,
-  "long": 0.824,
-  "longer than the one before": 0.826,
-  "opens the run": -1.223,
-  "changes something": 1.814,
-  "follows a failure": -0.338,
-  "evidence": 0.576,
-  "proof": 0.438,
-  "choice of the rules": 0.898
+  "length": 5.967,
+  "length in a team": -3.897,
+  "long": 0.823,
+  "longer than the one before": 0.834,
+  "opens the run": -1.233,
+  "changes something": 1.828,
+  "follows a failure": -0.343,
+  "evidence": 0.556,
+  "proof": 0.576,
+  "choice of the rules": 0.861
  }
 }

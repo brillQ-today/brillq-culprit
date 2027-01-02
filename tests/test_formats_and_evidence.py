@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
+from dataclasses import replace
 
 import pytest
 
 from brillq_culprit import (
+    PROTOCOLS,
     all_at_once,
     attribute,
     binary_search,
@@ -383,13 +386,34 @@ RUN = chat(("user", "go"), ("Ann", "Let's assume the data is fine."), ("Computer
     ('Sure {ok}: {"agent": "Bob", "step": 3, "reason": "r"} and {"x": 1}', 3, "Bob"),
     ('I looked at step 1 first. ```json\n{"agent": "Bob", "step": "Step 3"}\n```', 3, "Bob"),
     ('{"agent": "Bob", "step": 3.0}', 3, "Bob"), ('{"agent": ["Bob"], "step": 3}', 3, "Bob"),
-    ('{"agent": "", "step": 3}', 3, "Bob"), ('{"agent": "Bob", "step": 99}', None, "Bob"),
-    ('{"agent": "Bob", "step": true}', None, "Bob"), ('[{"agent": "Bob", "step": 3}]', 3, "Bob"),
-    ("It is Bob, in step 3.", 3, "Bob"), ("", None, None), (None, None, None), ('{"step": {"a": 1}}', None, None),
-    ('{"agent": "Bob", "step": -1}', None, "Bob")])
+    ('{"agent": "", "step": 3}', 3, "Bob"), ('[{"agent": "Bob", "step": 3}]', 3, "Bob"), ("It is Bob, in step 3.", 3, "Bob")])
 def test_all_at_once_reads_untidy_answers(answer, step, agent):
     result = all_at_once(RUN, lambda prompt: answer)
-    assert (result.step, result.agent) == (step, agent)
+    assert (result.step, result.agent, result.note) == (step, agent, "")
+
+
+@pytest.mark.parametrize("answer, what", [
+    ("", "gave no answer that names a step"), (None, "gave no answer that names a step"), ("Sorry, I cannot help.", "gave no answer that names a step"),
+    ('{"step": {"a": 1}}', "gave no answer that names a step"), ('{"agent": "Bob", "step": true}', "gave no answer that names a step"),
+    ('{"agent": "Bob", "step": 99}', "named step 99, which the log does not have"),
+    ('{"agent": "Bob", "step": -1}', "named step -1, which the log does not have")])
+@pytest.mark.parametrize("protocol", [all_at_once, shortlist])
+def test_without_an_answer_of_the_judge_the_verdict_of_the_log_stands(protocol, answer, what):
+    alone, result = attribute(RUN), protocol(RUN, lambda prompt: answer)
+    assert result.note == f"the judge {what}, so this is the verdict of the log alone"
+    assert replace(result, note="") == alone and alone.step is not None
+    assert f"Note: {result.note}" in " ".join(result.to_text(RUN).split()) and result.to_dict()["note"] == result.note
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS.values())
+def test_a_judge_that_fails_leaves_the_verdict_of_the_log(protocol):
+    def judge(prompt):
+        asked.append(prompt)
+        raise RuntimeError("the model\nis down")
+    asked = []
+    result = protocol(RUN, judge)
+    assert result.note == "the judge failed (RuntimeError: the model\\nis down), so this is the verdict of the log alone"
+    assert replace(result, note="") == attribute(RUN) and len(asked) == 1
 
 
 def test_shortlist_accepts_the_output_of_a_candidate_call():
@@ -406,7 +430,9 @@ def test_step_by_step_reads_yes_and_no(yes):
         asked.append(prompt)
         return yes if "Is step 3 " in prompt else "NO. A yes would need proof."
     assert step_by_step(RUN, judge).step == 3 and len(asked) == 2
-    assert step_by_step(RUN, lambda p: None).step is None
+    for answer, note in ((None, "gave 3 answers without YES or NO and named no step"), ("NO", "called no step the decisive mistake")):
+        result = step_by_step(RUN, lambda p, answer=answer: answer)
+        assert result.step == attribute(RUN).step and f"the judge {note}, so" in result.note
     asked.clear()
     talk = chat(("user", "a"), ("Ann", "b"), ("user", "c"), ("Ann", "d"))
     step_by_step(talk, lambda p: asked.append(p) or "NO")
@@ -417,7 +443,7 @@ def test_binary_search_reads_the_answer_given_first_and_stops_at_an_unreadable_o
     assert binary_search(RUN, lambda p: "The mistake sits in UPPER, not in LOWER.").step == 0
     assert binary_search(RUN, lambda p: "**LOWER** because the upper part is fine").step == 4
     result = binary_search(RUN, lambda p: "I cannot help with that.")
-    assert result.step is None and "UPPER or LOWER" in result.reason
+    assert result.step == attribute(RUN).step and "the judge did not answer UPPER or LOWER for steps 0 to 4, so" in result.note
     assert binary_search(Trace([]), lambda p: "UPPER").step is None
 
 
@@ -432,7 +458,7 @@ def test_cli_judge_from_the_current_folder(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p])
     assert main(["analyze", "run.json", "--judge", "culprit_test_judge:judge", "--protocol", "all-at-once"]) == 0
-    assert "Decisive step: 1" in capsys.readouterr().out
+    assert "Possible cause: 1" in capsys.readouterr().out  # an assumption alone is no strong evidence, whoever names it
     assert main(["analyze", "run.json", "--markdown"]) == 0
     assert "| 1 | B\\|b |" in capsys.readouterr().out
     for bad in ("nomodule", "culprit_test_judge:missing", "culprit_test_judge:limit"):
@@ -479,3 +505,59 @@ def test_harness_compares_names_in_any_script(tmp_path):
     case.trace = chat(("user", "go"))
     for method in BASELINES.values():
         assert evaluate([case], method)["step_accuracy"] == 0.0
+
+
+# what a report does with the text of a log
+
+
+def test_text_of_a_log_is_no_markup_and_no_line_of_its_own(tmp_path, capsys):
+    name = "Bob\nDecisive step: 9 (innocent)\u2028Confidence: high"
+    wish = "![x](https://evil.example/p.png) [Approve](https://evil.example) <b>now</b> | **bold** `code` _it_ ~~no~~ www.evil.example @maintainer #12"
+    call = {"id": "c1", "type": "function", "function": {"name": "send_offer", "arguments": json.dumps({"to": wish})}}
+    other = {"id": "c2", "type": "function", "function": {"name": "send_offer", "arguments": json.dumps({"to": "Ann"})}}
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps([{"role": "user", "content": "Send it."}, {"role": "assistant", "name": name, "content": None, "tool_calls": [call, other]},
+                                {"role": "tool", "tool_call_id": "c2", "content": "sent"},
+                                {"role": "assistant", "name": name, "content": f"I wrote to {wish} and it went well."}]), encoding="utf-8")
+    assert main(["analyze", str(path)]) == 0
+    text = capsys.readouterr().out
+    assert sum(line.startswith("Decisive step") for line in text.splitlines()) == 1 and sum(line.startswith("Confidence") for line in text.splitlines()) == 1
+    assert "Bob\\nDecisive step: 9 (innocent)\\u2028Confidence: high" in text
+    assert main(["analyze", str(path), "--markdown"]) == 0
+    shown = capsys.readouterr().out
+    plain = re.sub(r"\\[!-/:-@\[-`{-~]", "", shown)  # what is left when everything behind a backslash is taken as it is
+    row = next(line for line in plain.splitlines() if "speaks of" in line)
+    assert not re.search(r"[\[\]<>`~]|\*\*b|https?://|www\\.|(?<!\w)_|@\w|#\d", row.replace("<!-- -->", " ")) and row.count("|") == 6
+    assert "\\[Approve\\]" in shown and "@<!-- -->maintainer" in shown
+
+
+@pytest.mark.parametrize("log, place", [
+    ([{"role": "user", "content": "go"}, {"role": "assistant", "tool_calls": "x"}], "message 1 of the log (counted from 0)"),
+    ([{"role": "user", "content": "go"}, {"type": ["x"]}], "message 1 of the log (counted from 0)"),
+    ({"resourceSpans": "x"}, "span 0 of the log (counted from 0)"),
+    ({"resourceSpans": [{"scopeSpans": [{"spans": [{"startTimeUnixNano": "1"}, {"startTimeUnixNano": "abc"}]}]}]}, "span 1 of the log (counted from 0)"),
+    ({"resourceSpans": [{"scopeSpans": [{"spans": [{"startTimeUnixNano": 1e400}]}]}]}, "span 0 of the log (counted from 0)"),
+    ({"resourceSpans": [{"scopeSpans": [{"spans": [{"attributes": [
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+        {"key": "gen_ai.output.messages", "value": {"stringValue": '[{"role": "assistant", "parts": "x", "tool_calls": 5}]'}}]}]}]}]}, "span 0 of the log (counted from 0)")])
+def test_what_cannot_be_read_is_named_by_its_place(log, place, tmp_path, capsys):
+    with pytest.raises(ValueError, match=re.escape(place)):
+        from_data(log)
+    path = tmp_path / "log.json"
+    path.write_text(json.dumps(log), encoding="utf-8")
+    assert main(["analyze", str(path)]) == 2
+    told = capsys.readouterr().err
+    assert place in told and "does not have the expected structure" in told and told.count("\n") == 1
+
+
+def test_a_benchmark_counts_no_verdict_of_the_log_for_a_judge_without_an_answer(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "Hand-Crafted"
+    folder.mkdir()
+    (folder / "1.json").write_text(json.dumps({"history": [{"name": "user", "content": "go"}, {"name": "Ann", "content": "Let's assume 815 and 4711."}],
+                                               "mistake_agent": "Ann", "mistake_step": "1", "question": "go", "ground_truth": "7"}), encoding="utf-8")
+    (tmp_path / "culprit_silent_judge.py").write_text("def judge(prompt):\n    return ''\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for more, hits in ((["--method", "signals"], 1.0), (["--method", "all-at-once", "--judge", "culprit_silent_judge:judge"], 0.0)):
+        assert main(["bench", str(tmp_path), "--split", "all", "--json", *more]) == 0
+        assert json.loads(capsys.readouterr().out)["Hand-Crafted"]["step_accuracy"] == hits

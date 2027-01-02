@@ -1,5 +1,6 @@
 """The documents of the repository: one version everywhere, and links that lead somewhere."""
 
+import json
 import re
 import runpy
 from html import unescape
@@ -60,6 +61,10 @@ def test_the_measured_figures_are_shown_as_they_are():
     for theme in ("light", "dark"):
         for name, phone in (("measured", False), ("measured-phone", True)):
             assert read(f"docs/{name}-{theme}.svg") == picture["draw"](phone).svg(theme), "python validation/picture.py draws it again"
+    means = json.loads(read("validation/results.json"))["blind"]
+    for measure, by_method in means["mean_of_the_collections"].items():  # from hits and n, so that no share is rounded twice
+        parts = [collection[measure]["brillQ Culprit"] for collection in means["collections"].values()]
+        assert by_method["brillQ Culprit"] == pytest.approx(sum(part["hits"] / part["n"] for part in parts) / len(parts), abs=1e-6)
     section = unescape(re.search(r"(?s)## 📏 Measured on data made by others\n.*?(?=\n## )", read("README.md"))[0]).replace('width="100%"', "")
     assert f"{picture['VERDICT']} {picture['describe']()}" in section
     percentages = re.compile(r"\d+(?:\.\d+)?%")

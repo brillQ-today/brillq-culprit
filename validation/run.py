@@ -8,8 +8,8 @@ marked comes first, how often it is among the first three, and the mean of 1 / i
 step is one message of an agent, or one span of a model, with the calls in it.
 
 - Blind runs: TrajErrBench (airline, and half of the coding runs) and AgentErrorBench. Nobody read them, and no rule
-  and no weight was chosen with them. They were measured once, after the rules and the weights were settled; ``FROZEN``
-  is the fingerprint of both at that moment.
+  and no weight was chosen with them. They were measured when the rules and the weights were settled, and again after
+  corrections; ``first_measurement.json`` holds the figures of the first time, and the fingerprint of both then.
 - Known runs: the half of Who&When that no weight was learned from, and AgentRx. They are no blind test (see marked.py).
 - TRAIL: annotators marked every error they found in a trace, with its impact, and no single decisive step. Counted
   is whether the named step carries a marked error, and whether it is the earliest step with an error of the highest
@@ -48,7 +48,7 @@ from marked import Marked, service_runs, who_and_when
 from marked import load as load_marked
 
 import brillq_culprit
-from brillq_culprit import Step, Trace, attribute
+from brillq_culprit import Step, Trace, attribute, from_messages
 from brillq_culprit.ranking import PRIORS, turns
 from brillq_culprit.whowhen import BASELINES, agent_match, random_baseline
 from brillq_culprit.whowhen import load as load_cases
@@ -123,8 +123,6 @@ CATEGORIES = (  # the taxonomy of TRAIL, as listed in the scoring script of its 
     "Timeout Issues", "Context Handling Failures", "Resource Abuse", "Goal Deviation", "Task Orchestration")
 
 DECIDES = ("trace.py", "tools.py", "signals.py", "decisions.py", "ranking.py", "assets/ranking.json")  # find the evidence and rank the steps
-FROZEN = "244751394fed6628934b12597ea6c4ba0cee69a76fedfb8f19d413625489809e"  # the fingerprint of these files when the blind runs were measured for the first time
-CORRECTED = "de84e29b483a5982c3dc625cdc2df47db880e5c75d688d38215adbe15dd0d1a2"  # and with corrections for logs of other kinds, which changed no figure: see README.md
 Order = Callable[[Trace], list[int]]  # the steps of a run, the most suspicious first
 
 
@@ -303,8 +301,13 @@ def share(flags: Iterable[bool], problems: Iterable[str] | None = None) -> dict[
         for value, problem in zip(values, problems):
             apart[problem] = apart.get(problem, 0.0) + value - part
         alone = min(alone, n * n * part * (1 - part) / sum(x * x for x in apart.values()))
-    return {"hits": hits, "n": n, "share": round(hits / n, 4) if n else None, "ci95": wilson(hits / max(1, n) * alone, alone)} | (
+    return {"hits": hits, "n": n, "share": round(hits / n, 6) if n else None, "ci95": wilson(hits / max(1, n) * alone, alone)} | (
         {"counts_as": round(alone, 1)} if problems is not None else {})
+
+
+def exact(row: dict[str, Any]) -> float:
+    """A share in full, from hits and n, so that it is rounded only where it is shown."""
+    return float(row["hits"] / row["n"] if "hits" in row else row["share"])
 
 
 def expected(chances: Iterable[float]) -> dict[str, Any]:
@@ -342,7 +345,7 @@ def said_and_true(rows: list[tuple[float, bool, str]], *cuts: float) -> list[dic
     for low, high in ((0.0, 1.01), *zip((0.0, *cuts), (*cuts, 1.01))):
         some = [row for row in rows if low <= row[0] < high]
         if some:
-            out.append({"from": low, "to": min(high, 1.0), "said": round(sum(row[0] for row in some) / len(some), 4),
+            out.append({"from": low, "to": min(high, 1.0), "said": round(sum(row[0] for row in some) / len(some), 6),
                         **share([row[1] for row in some], [row[2] for row in some])})
     return out
 
@@ -379,8 +382,8 @@ def ranked(runs: list[Marked], **more: list[list[Any]]) -> dict[str, Any]:
         | {"random": expected(there / n for n, there in zip(sizes, possible))},
         "first_three": compare({name: [1 <= place <= 3 for place in found] for name, found in places.items()}, problems)
         | {"random": expected(there * min(1.0, 3 / n) for n, there in zip(sizes, possible))},
-        "mean_reciprocal_rank": {name: round(sum(1 / place for place in found if place) / len(runs), 4) for name, found in places.items()}
-        | {"random": round(sum(there * sum(1 / k for k in range(1, n + 1)) / n for n, there in zip(sizes, possible)) / len(runs), 4)},
+        "mean_reciprocal_rank": {name: round(sum(1 / place for place in found if place) / len(runs), 6) for name, found in places.items()}
+        | {"random": round(sum(there * sum(1 / k for k in range(1, n + 1)) / n for n, there in zip(sizes, possible)) / len(runs), 6)},
         "within_two_steps": share(near, problems), "decisive_step_is_right": share(decisive),
         "said_and_true": {"first": said_and_true([(said, place == 1, problem) for (said, _, place), problem in zip(stated, problems)], 0.25, 0.5),
                           "first_three": said_and_true([(said, 1 <= place <= 3, problem) for (_, said, place), problem in zip(stated, problems)], 0.5, 0.75)},
@@ -395,7 +398,7 @@ def blind(runs: list[Marked], questions: list[str]) -> dict[str, Any]:
     Customer service, coding and research also occur among the runs for learning, a game and a web shop do not. Some of
     the research ``questions`` are even the same there, put to other agents."""
     out = {name: ranked([run for run in runs if run.collection == name]) for name in dict.fromkeys(run.collection for run in runs)}
-    means = {measure: {name: round(sum(part[measure][name]["share"] for part in out.values()) / len(out), 4) for name in next(iter(out.values()))[measure]}
+    means = {measure: {name: round(sum(exact(found[measure][name]) for found in out.values()) / len(out), 6) for name in next(iter(out.values()))[measure]}
              for measure in ("first", "first_three")}
     foreign = ("AgentErrorBench, alfworld", "AgentErrorBench, webshop")
     return {"collections": out, "all": ranked(runs), "mean_of_the_collections": means,
@@ -514,6 +517,13 @@ def wrong_decisions(folder: Path) -> dict[str, Any]:
             "decisive_step_said_of_successful_runs": share(sure)}
 
 
+def went_well() -> dict[str, Any]:
+    """Made-up runs without a mistake, such as a search that rightly finds nothing and a failed call that was repeated:
+    how often Culprit says "Decisive step" all the same."""
+    return {group: share(attribute(from_messages(run["messages"])).label == "Decisive step" for run in runs)
+            for group, runs in read_json(HERE / "went_well.json").items()}
+
+
 def _root_cause(label: dict[str, Any]) -> dict[str, Any]:
     chosen = str(label["root_cause"]["failure_id"])  # written as text in one label
     cause: dict[str, Any] = next(f for f in label["failures"] if str(f["failure_id"]) == chosen)
@@ -573,8 +583,7 @@ def measure(cache: Path) -> dict[str, Any]:
     closed, known = load_marked(*marked, "blind"), load_marked(*marked, "known")
     return {
         "sources": {key: {k: s[k] for k in ("name", "url", "commit", "licence")} for key, s in SOURCES.items()},
-        "fingerprint_when_the_blind_runs_were_first_measured": FROZEN,
-        "fingerprint_after_corrections_that_changed_no_figure": CORRECTED,
+        "fingerprint_of_rules_and_weights": fingerprint(),
         "blind": blind(closed, [words(run.problem) for run in who_and_when(folders["whowhen"]) if run.part == "work"]),
         "known": {name: ranked([run for run in known if run.collection == name]) for name in dict.fromkeys(run.collection for run in known)},
         "evidence_in_blind_and_known_runs": evidence([*closed, *known]),
@@ -582,6 +591,7 @@ def measure(cache: Path) -> dict[str, Any]:
         "agentrx_customer_service": customer_service(folders["agentrx"], [run for run in known if run.collection.startswith("AgentRx")]),
         "trail": trail(folders["trail"]),
         "wrong_decisions_airline": {"tau-bench": wrong_decisions(folders["taubench"]), "tau2-bench": wrong_decisions(folders["tau2bench"])},
+        "decisive_step_said_of_made_up_runs_that_went_well": went_well(),
         "two_groups_of_annotators": two_groups(folders["whowhen"], folders["agentrx"]),
     }
 
@@ -593,7 +603,7 @@ def words(text: str) -> str:
 def cell(result: dict[str, Any] | float) -> str:
     if isinstance(result, float):
         return f"{result:.3f}"
-    text = f"{result['hits'] / result['n'] if 'hits' in result else result['share']:6.1%}"
+    text = f"{exact(result):6.1%}"
     return text + (f" [{result['ci95'][0]:.0%}, {result['ci95'][1]:.0%}]" if "ci95" in result else "")
 
 
@@ -616,6 +626,21 @@ def places(title: str, part: dict[str, Any]) -> None:
                                                          f"said {row['said']:.0%}, true {row['hits']} of {row['n']} ({row['share']:.0%})" for row in rows))
     near, sure = part["within_two_steps"], part["decisive_step_is_right"]
     print(f"  the first cause is within two steps of the marked one in {near['hits']} of {near['n']}; \"Decisive step\" was said of {sure['n']} and right in {sure['hits']}")
+
+
+def beside_the_first(results: dict[str, Any]) -> None:
+    """What was measured when the blind runs were opened, beside the present figures."""
+    first = read_json(HERE / "first_measurement.json")
+    present = {"blind": {**results["blind"]["collections"], "all": results["blind"]["all"]}, "known": results["known"], "wrong_decisions_airline": results["wrong_decisions_airline"]}
+    print("\nThe first measurement and this one: first cause, among three, and how often \"Decisive step\" was right")
+    for group, parts in present.items():
+        for name, found in parts.items():
+            before = first[group][name]
+            print(f"  {group.replace('_', ' ')}, {name}: " + "; ".join(
+                f"{old['hits']} and {now['hits']} of {now['n']}" for old, now in ((before[m], found[m]["brillQ Culprit"]) for m in ("first", "first_three")))
+                + "; {hits} of {n}".format(**before["decisive_step_is_right"]) + " and {hits} of {n}".format(**found["decisive_step_is_right"])
+                + ("; said of {} and {} runs that went well".format(before["decisive_step_said_of_successful_runs"]["hits"], found["decisive_step_said_of_successful_runs"]["hits"])
+                   if "decisive_step_said_of_successful_runs" in before else ""))
 
 
 def show(results: dict[str, Any]) -> None:
@@ -649,6 +674,9 @@ def show(results: dict[str, Any]) -> None:
         print(f"  strong evidence in {cell(part['strong_evidence_in_failed_runs'])} of the {part['failed_runs']} failed and in "
               f"{cell(part['strong_evidence_in_successful_runs'])} of the {part['successful_runs']} successful runs; \"Decisive step\" was said of "
               f"{part['decisive_step_said_of_successful_runs']['hits']} successful ones")
+    print("\n\"Decisive step\" was said of made-up runs that went well: " + ", ".join(
+        f"{row['hits']} of {row['n']} {group.replace('_', ' ')}" for group, row in results["decisive_step_said_of_made_up_runs_that_went_well"].items()))
+    beside_the_first(results)
     part = results["two_groups_of_annotators"]
     print(f"\nTwo groups of annotators on the same {part['runs']} runs: same agent {cell(part['same_agent'])}, "
           f"same step {cell(part['same_step'])}, within two steps {cell(part['within_two_steps'])}")
@@ -672,10 +700,9 @@ def main() -> int:
     start = time.monotonic()
     results = json.loads(json.dumps(measure(args.cache)))
     show(results)
-    print(f"\nRules and weights: sha256 {fingerprint()}, " + {
-        FROZEN: "as they were when the blind runs were first measured",
-        CORRECTED: "as they were when the blind runs were first measured, but for the corrections in README.md, which changed no figure",
-    }.get(fingerprint(), "not those with which the blind runs were first measured: for these rules they are no blind test"))
+    first = read_json(HERE / "first_measurement.json")["fingerprint_of_rules_and_weights"]
+    print(f"\nRules and weights: sha256 {fingerprint()}, " + ("as they were when the blind runs were first measured" if fingerprint() == first else
+                                                             f"corrected since the blind runs were first measured with {first}: see README.md"))
     print(f"{time.monotonic() - start:.0f} seconds")
     target = HERE / "results.json"
     if not args.check:

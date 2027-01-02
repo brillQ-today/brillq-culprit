@@ -74,7 +74,7 @@ GROUPS = [
 ]
 MARKED = f"{100 * ALL['first_three']['brillQ Culprit']['share']:.0f} of 100 runs"
 VERDICT = f"In {MARKED} the step that people marked is among its three causes."
-WHOSE = f"Without a language model, on {ALL['runs']} failed runs kept unread until the rules were settled."
+WHOSE = f"Without a language model, on {ALL['runs']} failed runs that no rule and no weight was chosen with."
 WEAK = "Missed:"
 MISSED = "mistakes in runs of one-line actions. There it is no better than chance."
 SOURCE = ("Data and marks: TrajErrBench (2026) and AgentErrorBench (2025); for the last group tau-bench and tau2-bench, "

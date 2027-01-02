@@ -1,0 +1,20 @@
+{
+ "fingerprint_of_rules_and_weights": "244751394fed6628934b12597ea6c4ba0cee69a76fedfb8f19d413625489809e",
+ "blind": {
+  "TrajErrBench, coding": {"runs": 37, "first": {"hits": 10, "n": 37}, "first_three": {"hits": 21, "n": 37}, "decisive_step_is_right": {"hits": 0, "n": 1}},
+  "TrajErrBench, airline": {"runs": 221, "first": {"hits": 70, "n": 221}, "first_three": {"hits": 160, "n": 221}, "decisive_step_is_right": {"hits": 4, "n": 8}},
+  "AgentErrorBench, alfworld": {"runs": 100, "first": {"hits": 3, "n": 100}, "first_three": {"hits": 9, "n": 100}, "decisive_step_is_right": {"hits": 0, "n": 0}},
+  "AgentErrorBench, gaia": {"runs": 49, "first": {"hits": 14, "n": 49}, "first_three": {"hits": 25, "n": 49}, "decisive_step_is_right": {"hits": 3, "n": 7}},
+  "AgentErrorBench, webshop": {"runs": 50, "first": {"hits": 1, "n": 50}, "first_three": {"hits": 6, "n": 50}, "decisive_step_is_right": {"hits": 0, "n": 1}},
+  "all": {"runs": 457, "first": {"hits": 98, "n": 457}, "first_three": {"hits": 221, "n": 457}, "decisive_step_is_right": {"hits": 7, "n": 17}}
+ },
+ "known": {
+  "Who&When, Magentic-One": {"runs": 25, "first": {"hits": 5, "n": 25}, "first_three": {"hits": 11, "n": 25}, "decisive_step_is_right": {"hits": 0, "n": 0}},
+  "Who&When, automatically built teams": {"runs": 65, "first": {"hits": 26, "n": 65}, "first_three": {"hits": 48, "n": 65}, "decisive_step_is_right": {"hits": 13, "n": 16}},
+  "AgentRx, shop": {"runs": 29, "first": {"hits": 9, "n": 29}, "first_three": {"hits": 11, "n": 29}, "decisive_step_is_right": {"hits": 2, "n": 2}}
+ },
+ "wrong_decisions_airline": {
+  "tau-bench": {"runs": 222, "first": {"hits": 172, "n": 222}, "first_three": {"hits": 208, "n": 222}, "decisive_step_is_right": {"hits": 0, "n": 0}, "decisive_step_said_of_successful_runs": {"hits": 5, "n": 268}},
+  "tau2-bench": {"runs": 267, "first": {"hits": 143, "n": 267}, "first_three": {"hits": 214, "n": 267}, "decisive_step_is_right": {"hits": 1, "n": 4}, "decisive_step_said_of_successful_runs": {"hits": 16, "n": 431}}
+ }
+}

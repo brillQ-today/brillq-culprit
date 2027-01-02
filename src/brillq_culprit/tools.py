@@ -15,9 +15,12 @@ FAILED = re.compile(r"(exitcode:\s*[1-9]\d*|exit code:?\s*[1-9]\d*|traceback \(m
                     r"\b\w*error:(?!\s*(?:(?:none|null|false|0)\b|no\s*(?:$|[\n,;.})\]])))|\bexception\b(?! (?:of|to|for)\b)|"
                     r"[\"']error[\"']\s*:(?!\s*(?:null|none|false|0\b|\"\"|''|\{\s*\}|\[\s*\]))|execution failed|\b(4\d\d|5\d\d) (client|server) error|"
                     r"\ban? (?:\w+ )?error (?:has )?occurred\b|command not found|no such file or directory|timed out|timeout\b(?!\s*=)|permission denied)", re.I)
-NOT_SHOWN = re.compile(r"exit ?code:?\s*[1-9]\d*|\A\W*(?:an? )?(?:(?:fatal|internal|unexpected) )?(?:\w*(?:error|exception)\b[\"']?\s*(?::|(?:occurred|while|accessing|executing|fetching|"
-                       r"loading|opening|reading|visiting)\b)|traceback \(most recent|failed\b)|\A.*(?:no such file or directory|command not found|permission denied|"
-                       r"cannot access|timed out|timeout (?:\d+ ?m?s )?exceeded|\b[45]\d\d (?:client|server) error)", re.I)  # instead of a file or a page
+NO_RESULT = re.compile(r"\A\W*(?:(?!(?:no|except) )[a-z]+ ){0,2}\w*(?:error|exception)\b[\"']?\s*:(?!\s*(?:(?:none|null|false|0)\b|no\s*(?:$|[\n,;.])))|"
+                       r"\A\W*(?:an? )?(?:[a-z]+ )?\w*(?:error|exception) (?:occurred|while|accessing|executing|fetching|loading|opening|reading|visiting)\b|"
+                       r"\A\W*(?:traceback \(most recent|failed\b|(?:(?:connection|gateway|read|request) )?timeout\b(?!\s*[=:]\s*\d))|"
+                       r"\A(?:(?!\.\s).)*(?:no such file or directory|command not found|permission denied|cannot access|timed out|timeout (?:\d+ ?m?s )?exceeded|"
+                       r"\b[45]\d\d (?:client|server) error)", re.I)  # the first sentence, when it stands instead of a page, a record or a file
+EXIT_CODE = re.compile(r"exit ?code:?\s*[1-9]\d*", re.I)
 MEASURE = re.compile(r"\b(?:mean|squared|absolute|standard|relative|percentage|rounding|sampling|estimation|"
                      r"prediction|average|maximum)[ _-]error:\s*[-+]?[\d.]", re.I)
 EMPTY = re.compile(r"(no results? found|not found\.?\s*$|returned no (data|results)|(?<![\d.,])0 results|"
@@ -38,7 +41,11 @@ USE = re.compile(r"[A-Za-z]+(?:[_-][A-Za-z]+)*")
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 SHOWS = re.compile(r"(?:awk|cat|cd|cut|echo|egrep|find(?!.* -(?:delete|exec))|git\s+(?:blame|branch|diff|grep|log|show|status)|grep|head|less|ls|more|nl|pwd|rg|"
                    r"sed\s+-n|sort|tail|tr|tree|uniq|wc|xargs\s+(?:cat|e?grep|head|ls|wc))\b")  # programs that only show what is there
-PAGES = frozenset(["browse", "open", "read", "show", "view", "visit"])  # verbs of tools that return a file or a page
+PROGRAMS = frozenset(["bash", "build", "cmd", "command", "compile", "exec", "execute", "execution", "executor", "interpreter", "powershell", "program", "pytest", "python", "repl", "run", "runner", "sandbox", "shell", "terminal", "test", "tests"])  # in the name of a tool that runs something
+ROWS = frozenset(["query", "report", "search", "sql"])  # in the name of one that returns what it found, as run_query does
+ERROR_FIELDS = frozenset(["error", "errors", "errormessage", "exception", "traceback"])  # of a result in JSON, without "_" and in small letters
+NO_ERROR = frozenset(["", "0", "false", "no", "none", "null"])
+EXIT_FIELDS = frozenset(["exitcode", "exitstatus", "returncode"])
 NUMBERED = re.compile(r"^[ \t]*\d+(?:\t|[ ]*\|).*$|^[^\s:]+\.\w+[:-]\d+[:-].*$", re.M)  # lines of a file as ``cat -n`` and ``grep -n`` give them
 WRITES = re.compile(r"(?:^|[;&|(]\s*)(?:sudo\s+)?(?:(?:cat|echo|printf)\b[^|;&\n]{0,999}>(?![\s>]*(?:/dev/|&))|sed\s+(?:-\w+\s+)*-i|(?:tee|mv|cp|rm|patch|"
                     r"git\s+(?:apply|checkout|reset|restore|stash))\b)", re.M)  # a shell command that changes files
@@ -99,27 +106,53 @@ def is_quiet(tool: str | None) -> bool:
     return bool(name) and (name[0] in QUIET or name[-1] in QUIET)
 
 
+def is_named(call: Step, named: Iterable[str]) -> bool:
+    """Whether the tool of a call is one of ``named``, where ``*`` stands for any characters."""
+    return any(fnmatchcase((call.tool or "").lower(), pattern.lower()) for pattern in named)
+
+
 def is_silent(call: Step, named: Iterable[str] = ()) -> bool:
     """Whether a call has nothing to return when all is well: it changes something, waits, or keeps a note.
     ``named`` holds further names of tools, with ``*`` for any characters."""
     what = deed(call.tool, arguments(call))
-    return (changes(what) or hands_over(what) or is_quiet(what)
-            or any(fnmatchcase((call.tool or "").lower(), pattern.lower()) for pattern in named))
+    return changes(what) or hands_over(what) or is_quiet(what) or is_named(call, named)
+
+
+def _tells_failure(key: str, value: Any) -> bool:
+    """Whether a field with which a result in JSON speaks about the call itself says that it failed."""
+    name = re.sub(r"[\W_]+", "", key).lower()
+    if name in ERROR_FIELDS:
+        return bool(value) and str(value).strip().lower() not in NO_ERROR and not (name == "errors" and isinstance(value, int))  # a number of errors is a count
+    if name in ("status", "statuscode"):
+        return value == "error" or (isinstance(value, int) and 400 <= value < 600)
+    return ((name == "iserror" and value is True) or (name in ("success", "ok") and value is False)
+            or (name in EXIT_FIELDS and isinstance(value, int) and value != 0))
+
+
+def says_failed(call: Step, result: Step) -> bool:
+    """Whether a result says that its call failed. The output of a program may hold the error anywhere. What another tool
+    returns, a page, a record or the hits of a search, can speak of errors itself. There only the beginning of the text
+    counts and, in JSON, the fields in which the tool speaks about the call, such as "error" and "success"."""
+    tool = call.tool or result.tool
+    name = set(words(tool))
+    program = not tool or (bool(name & PROGRAMS) and not name & ROWS)
+    found = [data for _, data in nested(result.content)]  # the result itself, when it is JSON, and all that it holds
+    if program and deed(tool, arguments(call)) != "read":
+        said = "\n".join(data for data in found if isinstance(data, str)) if found else NUMBERED.sub(" ", result.content)
+        return bool(FAILED.search(MEASURE.sub(" ", said))) or any(_tells_failure(k, v) for data in found if isinstance(data, dict) for k, v in data.items())
+    data = found[0] if found else NUMBERED.sub(" ", result.content)
+    while isinstance(data, dict) and data and not program:
+        if any(_tells_failure(k, v) for k, v in data.items()):
+            return True
+        data = next(iter(data.values())) if len(data) == 1 else None  # {"result": ...}
+    return isinstance(data, str) and bool(NO_RESULT.search(MEASURE.sub(" ", data[:2000])) or (program and EXIT_CODE.search(data)))
 
 
 def failures(trace: Trace) -> dict[int, int]:
     """The results that say that a call failed, each with the step of the call: by their status, by an exit code, or
-    in words such as "Error:". What a file or a page says is no failure of the call that shows it."""
-    out = {}
-    for step, author in zip(trace.steps, trace.authors()):
-        if not trace.is_tool(step) or trace.outside(step):
-            continue
-        call = trace.steps[author]
-        text = NUMBERED.sub(" ", step.content)
-        shows = verb(deed(call.tool or step.tool, arguments(call))) in PAGES
-        if step.error or (NOT_SHOWN.search(text) if shows else FAILED.search(MEASURE.sub(" ", text))):
-            out[step.index] = call.index
-    return out
+    in words such as "Error:"."""
+    return {step.index: author for step, author in zip(trace.steps, trace.authors())
+            if trace.is_tool(step) and not trace.outside(step) and (step.error or says_failed(trace.steps[author], step))}
 
 
 def is_empty(text: str) -> bool:

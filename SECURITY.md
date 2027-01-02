@@ -19,14 +19,14 @@ The `main` branch and the latest release.
 - a log that makes the tool run code, read another file or connect to anything;
 - text of a log that is active in a report, the Markdown output or the terminal.
 
-In every brillQ library also: a report page that runs a script or loads something, input that reaches the terminal as a control sequence, and a small input that keeps the tool busy without end or fills the memory.
+In every brillQ library also: a report page that runs a script or loads something, a report written over a file that is not an earlier report, input that reaches the terminal as a control sequence, and a small input that keeps the tool busy without end or fills the memory.
 
 ## What it touches
 
 | | |
 |---|---|
 | Network | none of its own; with a judge, the log goes to the function that you name, and from there to your model |
-| Files | reads the logs, the file with expected calls and the benchmark folder you name; writes the report you ask for |
+| Files | reads the logs, the file with expected calls and the benchmark folder you name; writes the report you ask for (never over a file that is not an earlier report) |
 | Programs | none; `--judge module:function` imports the module that you name, also from the current folder, so use it only in folders whose code you trust |
 | Environment | `NO_COLOR`, `FORCE_COLOR`, `CLICOLOR_FORCE` and `TERM` for the colours, `BRILLQ_DEBUG` to show full errors |
 | Data run as code | never: no `eval`, `exec` or `pickle` |

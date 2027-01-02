@@ -9,7 +9,8 @@ written down before any blind run was opened:
 - "work": the rules were written and the weights of the ranking were learned on these runs.
 - "known": no weight was learned from them, but they are no blind test. The other half of Who&When was measured and
   published several times while the rules grew. The labels of AgentRx were read while rules were written.
-- "blind": never read and never used for a decision. They were measured once, after the rules and the weights were settled.
+- "blind": never read and never used to choose a rule or a weight. They were measured when both were settled, and again
+  after corrections that were chosen without them.
 """
 
 from __future__ import annotations

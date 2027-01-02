@@ -16,6 +16,7 @@ from .tools import (
     flagged,
     group,
     is_empty,
+    is_named,
     is_silent,
     nested,
     says_nothing_found,
@@ -38,6 +39,7 @@ SUCCESS = re.compile(r"\b(successfully|verified|is correct|confirmed|completed|r
                      r"final answer|terminate)\b", re.I)
 NOT_DONE = re.compile(r"(?:\b(?:not|never|cannot|unable to|failed to)|n['\u2019]t)\s+(?:(?:be|been|yet|fully|get|have|even)\s+)"
                       r"{0,3}(?:successfully(?:\s+\w+)?|(?:verified|completed|confirmed)(?:\s+successfully)?)\b", re.I)
+NOTHING = re.compile(r"\b(?:no|none|nobody|nothing|nowhere|not|never|neither|nor|zero|empty|without)\b|n['\u2019]t\b|(?<![\w.,])0(?![\w]|[.,]\d)", re.I)  # says that there is none
 NO_PROGRESS = re.compile(r'"is_progress_being_made"\s*:\s*\{[^{}]*"answer"\s*:\s*false|'
                          r'"is_in_loop"\s*:\s*\{[^{}]*"answer"\s*:\s*true', re.I | re.S)
 FINAL = re.compile(r"final answer\s*[:\-]?\s*(.+)", re.I | re.S)
@@ -74,7 +76,7 @@ def mentioned(text: str) -> set[str]:
 
 
 def numbers(text: str) -> set[str]:
-    return set(ordered_numbers(text))
+    return set(stated_numbers(text))
 
 
 def _without_list_numbers(text: str) -> str:
@@ -83,16 +85,17 @@ def _without_list_numbers(text: str) -> str:
     return LIST_NUMBER.sub(lambda m: " " if int(m.group(1)) - 1 in listed else m.group(0), text)
 
 
-def ordered_numbers(text: str) -> list[str]:
-    """Distinctive numbers in order of appearance, in a canonical form."""
-    out: dict[str, None] = {}
-    for raw in NUMBER.findall(APART.sub(",", _without_list_numbers(text))):
-        value = raw.replace(",", "")
+def stated_numbers(text: str) -> dict[str, str]:
+    """Distinctive numbers in order of appearance: each in a canonical form, and as the text writes it."""
+    out: dict[str, str] = {}
+    text = _without_list_numbers(text)
+    for found in NUMBER.finditer(APART.sub(",", text)):  # every character keeps its place
+        value = found[0].replace(",", "")
         canonical = _canonical(value)
         if canonical is None or (len(canonical) == 1 and "." not in value):
             continue  # small counts say nothing about where a value came from
-        out.setdefault(canonical)
-    return list(out)
+        out.setdefault(canonical, text[found.start():found.end()])
+    return out
 
 
 def _year(value: str) -> bool:
@@ -149,30 +152,37 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
     steps = trace.steps
     silent_tools = tuple(silent_tools)
     failed = failures(trace)
-    repaired = _repaired(trace, failed)
-    authors = trace.authors()
-    repaired_results = {step.index for step in steps if trace.is_tool(step) and authors[step.index] in repaired}
+    made_good = _made_good(trace, failed)
+    authors, rounds = trace.authors(), trace.rounds()
     known = _Values(trace.question)
-    last_failure: int | None = None
-    for step in steps:
+    supposed = any(ASSUME.search(text) for text in (trace.question, *(s.content for s in steps if s.agent in ("user", "human"))))
+    last = -1  # the latest round of results, and which of them failed, were empty, and told something
+    broken: list[int] = []
+    empty: list[int] = []
+    good: list[int] = []
+    for step in trace.in_order():
         i = step.index
         text = step.content
         if trace.outside(step):
             known.add(text)
             continue
         if trace.is_tool(step):
+            if rounds[i] != last:
+                last, broken, empty, good = rounds[i], [], [], []
             author = authors[i]
-            silent = is_silent(steps[author] if steps[author].tool else step, silent_tools)
+            call = steps[author] if steps[author].tool else step
             if i in failed:
-                signals.append(Signal(author, "execution-failure", 0.25 if author in repaired else 1.0,
-                                      f"the call made here failed at step {i}" + (", and a later one worked" if author in repaired else ""), [i]))
-                last_failure = i
-            elif says_nothing_found(text) or (not silent and (is_empty(text) or (not text.strip() and step.meta.get("recorded", True)))):
+                later = author in made_good
+                signals.append(Signal(author, "execution-failure", 0.25 if later else 1.0,
+                                      f"the call made here failed at step {i}" + (", and a later one worked" if later else ""), [i]))
+                broken.append(i)
+            elif ((says_nothing_found(text) and not is_named(call, silent_tools))
+                  or (not is_silent(call, silent_tools) and (is_empty(text) or (not text.strip() and step.meta.get("recorded", True))))):
                 signals.append(Signal(author, "empty-result", 1.0,
                                       f"the call made here returned nothing useful at step {i}", [i]))
-                last_failure = i
+                empty.append(i)
             else:
-                last_failure = None
+                good.append(i)
             known.learn(text)
             continue
         if step.error:
@@ -180,21 +190,25 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
         prose = "" if step.kind == "tool_call" else _prose(text)  # arguments, like code, are not statements
         assumed = _assumption(prose)
         if assumed:
-            signals.append(Signal(i, "assumption", 3.0, f"proceeds on an assumption ({assumed!r})"))
+            signals.append(Signal(i, "assumption", 1.0 if supposed else 3.0, f"proceeds on an assumption ({assumed!r})" + (", as the user asked" if supposed else "")))
         elif GIVE_UP.search(prose):
-            signals.append(Signal(i, "cannot-access", 0.25 if last_failure in repaired_results else 1.0, "reports that it cannot get the information"))
-        stated = ordered_numbers(prose)
+            signals.append(Signal(i, "cannot-access", 0.25 if broken and all(authors[n] in made_good for n in broken) else 1.0,
+                                  "reports that it cannot get the information"))
+        stated = stated_numbers(prose)
         new = [n for n in stated if n not in known.seen and not _year(n)]
-        new = known.unexplained(new, stated) if new and i > 0 else []
+        new = known.unexplained(new, list(stated)) if new and i > 0 else []
         if new:
-            what = f"values no earlier step or tool produced ({', '.join(new[:4])})" if len(new) > 1 else f"a value no earlier step or tool produced ({new[0]})"
-            signals.append(Signal(i, "unsupported-values", 2.0 if len(new) > 1 else 1.0, f"states {what}"))
+            shown = ", ".join(stated[n] for n in new[:4])
+            signals.append(Signal(i, "unsupported-values", 2.0 if len(new) > 1 else 1.0,
+                                  f"states {'values' if len(new) > 1 else 'a value'} no earlier step or tool produced ({shown})"))
         known.add(text)
-        if last_failure is not None and SUCCESS.search(NOT_DONE.sub(" ", prose)) and not re.search(r"```", text) and not GIVE_UP.search(prose):
+        if NOTHING.search(prose):
+            empty = []  # the agent says that there was nothing, which is what an empty result tells
+        ignored = [n for n in broken if authors[n] not in made_good] or ([] if good else empty)
+        if ignored and SUCCESS.search(NOT_DONE.sub(" ", prose)) and "```" not in text and not GIVE_UP.search(prose):
+            which = "one of the last tool results" if len(broken) + len(empty) + len(good) > 1 else "the last tool result"
             signals.append(Signal(i, "ignored-failure", 1.5,
-                                  f"treats the work as done although the last tool result, at step {last_failure}, "
-                                  "was an error or empty",
-                                  [last_failure]))
+                                  f"treats the work as done although {which}, at step {ignored[0]}, was an error or empty", [ignored[0]]))
         if NO_PROGRESS.search(text):
             previous = next((j for j in range(i - 1, -1, -1) if steps[j].agent != step.agent
                              and not trace.is_tool(steps[j])), None)
@@ -210,23 +224,23 @@ def find(trace: Trace, ground_truth: str | None = None, *, expected_calls: Itera
     return signals
 
 
-def _repaired(trace: Trace, failed: dict[int, int]) -> set[int]:
-    """The failed calls that the agent made good: a call of the same tool, or of one with the same purpose
-    (``find_user_by_email``, ``find_user_by_name``), worked later. Programs that a tool runs are not compared."""
-    made_good = set()
-    worked: set[tuple[str, ...]] = set()
-    authors = trace.authors()
-    for step in reversed(trace.steps):
-        author = trace.steps[authors[step.index]]
-        given = list(values(arguments(author))) if author is not step else []
+def _made_good(trace: Trace, failed: dict[int, int]) -> set[int]:
+    """The failed calls that the agent made good: once the failure was there, it requested a call of the same tool, or
+    of one with the same purpose (``find_user_by_email``, ``find_user_by_name``), and that one worked. What works beside
+    a failure makes nothing good. Programs that a tool runs are not compared."""
+    worked: dict[tuple[str, ...], int] = {}  # the last call with this purpose that worked
+    broken: list[tuple[int, int, tuple[str, ...]]] = []
+    for step, author in zip(trace.steps, trace.authors()):
+        call = trace.steps[author]
+        given = list(values(arguments(call))) if author != step.index else []
         if not given or any(len(value) > 200 or "\n" in value for value in given):
             continue
-        purpose = tuple(words(author.tool)[:2])
-        if step.index not in failed:
-            worked.add(purpose)
-        elif purpose in worked:
-            made_good.add(author.index)
-    return made_good
+        purpose = tuple(words(call.tool)[:2])
+        if step.index in failed:
+            broken.append((step.index, author, purpose))
+        else:
+            worked[purpose] = max(author, worked.get(purpose, author))
+    return {author for result, author, purpose in broken if worked.get(purpose, -1) > result}
 
 
 class _Values:
@@ -269,7 +283,7 @@ class _Values:
                 sums.add(total)
         def worked_out(value: int) -> bool:
             return (value in sums or value in self.counts
-                    or (value >= 10000 and value % 100 == 0 and any(abs(value - one) < 100 for one in self.cents))
+                    or (value >= 10000 and value % 100 == 0 and not self.cents.isdisjoint(range(value - 99, value + 100)))
                     or any(value - one in self.cents or value + one in self.cents or one - value in self.cents
                            for one in beside if one != value)
                     or any(value + one in amounts for amounts in alike for one in amounts))
@@ -335,19 +349,18 @@ def _lineage(trace: Trace, ground_truth: str) -> list[Signal]:
         return out  # the final answer contains the expected one; nothing to trace
     given = mentioned(trace.question) | mentioned(trace.steps[0].content)
     wrong = numbers(final_text) - truth_numbers - given
+    told = [step for step in trace.in_order() if step.index <= final_index and not trace.outside(step)]
     if wrong:
-        for step in trace.steps[:final_index + 1]:
+        for step in told:
             here = numbers(step.content) & wrong
-            if here and not trace.outside(step):
+            if here:
                 author = trace.author_of(step.index)
-                shown = next(n for n in ordered_numbers(final_text) if n in here)
+                shown = next(written for n, written in stated_numbers(final_text).items() if n in here)
                 out.append(Signal(author, "wrong-value-origin", 1.0,
                                   f"the wrong final value {shown} first appears at step {step.index}",
                                   [step.index, final_index]))
                 break
-    for step in trace.steps[:final_index]:
-        if trace.outside(step):
-            continue
+    for step in told[:-1]:
         content = normalize(step.content)
         if (len(truth) >= 3 and _holds(content, truth)) or (truth_numbers and truth_numbers <= numbers(step.content)):
             later = next(s.index for s in trace.steps[step.index + 1:final_index + 1] if trace.acts(s))

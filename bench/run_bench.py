@@ -45,18 +45,19 @@ def main() -> None:
             key = f"{subset} {'with' if with_truth else 'without'} ground truth"
             results[key] = {
                 "cases": n,
-                "agent_accuracy": round(r["agent_accuracy"], 4),
-                "agent_ci95": [round(x, 4) for x in wilson(r["agent_accuracy"] * n, n)],
-                "step_accuracy": round(r["step_accuracy"], 4),
-                "step_ci95": [round(x, 4) for x in wilson(r["step_accuracy"] * n, n)],
-                "step_accuracy_within_1": round(r1["step_accuracy"], 4),
-                "first_three_accuracy": round(r["first_three_accuracy"], 4),
-                "random_agent": round(base["agent_accuracy"], 4),
-                "random_step": round(base["step_accuracy"], 4),
+                "agent_accuracy": round(r["agent_accuracy"], 6),
+                "agent_ci95": [round(x, 6) for x in wilson(r["agent_accuracy"] * n, n)],
+                "step_accuracy": round(r["step_accuracy"], 6),
+                "step_ci95": [round(x, 6) for x in wilson(r["step_accuracy"] * n, n)],
+                "step_accuracy_within_1": round(r1["step_accuracy"], 6),
+                "first_three_accuracy": round(r["first_three_accuracy"], 6),
+                "random_agent": round(base["agent_accuracy"], 6),
+                "random_step": round(base["step_accuracy"], 6),
             }
             line = results[key]
-            print(f"{key:52} n={n:3}  agent {line['agent_accuracy']:.1%} {line['agent_ci95']}  "
-                  f"step {line['step_accuracy']:.1%} {line['step_ci95']}  step+-1 {line['step_accuracy_within_1']:.1%}  among three {line['first_three_accuracy']:.1%}  "
+            agent, step = (f"[{low:.0%}, {high:.0%}]" for low, high in (line["agent_ci95"], line["step_ci95"]))
+            print(f"{key:52} n={n:3}  agent {line['agent_accuracy']:.1%} {agent}  "
+                  f"step {line['step_accuracy']:.1%} {step}  step+-1 {line['step_accuracy_within_1']:.1%}  among three {line['first_three_accuracy']:.1%}  "
                   f"random agent {line['random_agent']:.1%} step {line['random_step']:.1%}")
     Path(args.out).write_text(json.dumps({"split": args.split, "results": results}, indent=2) + "\n", encoding="utf-8")
 

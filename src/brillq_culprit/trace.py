@@ -1,14 +1,15 @@
 """Traces of agent runs as a flat list of steps, read from chat logs (OpenAI, Anthropic, Gemini, LangChain,
 Pydantic AI, AutoGen and similar), OpenTelemetry GenAI spans or plain JSON lines.
 
-A requested call and its execution are joined by the id of the call, inside their own run. A call that was
-requested and never ran stays in the trace and says so."""
+A requested call and its execution are joined by the id of the call, inside their own run or conversation. A call that
+was requested and never ran stays in the trace and says so."""
 
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -16,13 +17,14 @@ TOOL_AGENT = re.compile(r"(terminal|executor|computer|tool|function|code_?runner
 PERSON = re.compile(r"(expert|scientist|engineer|analyst|researcher|developer|designer|architect|specialist)$", re.I)
 OUTSIDE = frozenset({"human", "user", "system", "developer"})  # roles that are not agents of the run
 MODEL_CALLS = ("chat", "text_completion", "generate_content")
-CALLS = frozenset({"tool_use", "server_tool_use", "mcp_tool_use", "tool_call", "function_call", "custom_tool_call"})
-RESULTS = frozenset({"tool_result", "web_search_tool_result", "mcp_tool_result", "tool_call_response", "tool_return",
-                     "retry_prompt", "function_call_output", "custom_tool_call_output"})
+CALLS = frozenset({"tool_use", "server_tool_use", "mcp_tool_use", "tool_call", "server_tool_call", "function_call", "custom_tool_call"})
+RESULTS = frozenset({"tool_result", "web_search_tool_result", "mcp_tool_result", "tool_call_response", "server_tool_call_response",
+                     "tool_return", "retry_prompt", "function_call_output", "custom_tool_call_output"})
+FAILED_OUTCOMES = ("failed", "retried")  # what Pydantic AI writes beside a result that reached the model as an error
 TEXTS = {"text": "", "input_text": "", "output_text": "", "refusal": "", "user_prompt": "user", "system_prompt": "system"}
 ROLES = {"human": "user", "ai": "assistant", "system": "system", "tool": "tool", "function": "function",  # LangChain
          "request": "user", "response": "assistant"}  # Pydantic AI
-RUN_IDS = ("trace_id", "run_id", "conversation_id", "session_id", "thread_id")
+RUN_IDS = ("trace_id", "run_id", "conversation_id", "session_id", "thread_id")  # from one run of an agent to the whole conversation
 LISTS = ("history", "messages", "steps", "contents")
 UNREADABLE = ('expected a list of messages with "content" and "name" or "role", {"history": [...]}, '
               '{"messages": [...]}, OTLP JSON or JSON lines')
@@ -54,8 +56,8 @@ class Step:
 
     @property
     def turn(self) -> Any:
-        """What all steps of one message, or of one span, have in common."""
-        return self.meta.get("message", self.meta.get("span", self.index))
+        """What all steps of one message, of one span, or of one response that is written as several items, have in common."""
+        return next((self.meta[key] for key in ("response", "message", "span") if key in self.meta), self.index)
 
 
 @dataclass
@@ -112,6 +114,20 @@ class Trace:
         """The step responsible for step ``index``, as ``authors`` tells it for all of them."""
         return self.authors()[index]
 
+    def rounds(self) -> list[int]:
+        """For every step the first one of its round. Results that stand beside each other, as those of calls that were
+        asked for together, are one round; every other step is a round of its own."""
+        out: list[int] = []
+        for i, step in enumerate(self.steps):
+            out.append(out[-1] if i and self.is_tool(step) and self.is_tool(self.steps[i - 1]) else i)
+        return out
+
+    def in_order(self) -> list[Step]:
+        """The steps with the results of a round in the order of their calls. In which order a program writes them says
+        nothing, so no verdict may depend on it."""
+        places = zip(self.rounds(), self.authors(), range(len(self)))
+        return [self.steps[i] for *_, i in sorted((begin, author if self.is_tool(self.steps[i]) else i, i) for begin, author, i in places)]
+
 
 # --- what a message holds ------------------------------------------------------------------------------------
 
@@ -152,18 +168,21 @@ def _arguments(value: Any) -> str:
 
 
 def _call(data: dict[str, Any], call_id: Any = None) -> Part:
-    return Part("call", _arguments(_first(data, "arguments", "args", "input")),
-                str(call_id or _first(data, "call_id", "tool_call_id", "id") or ""), str(_first(data, "name", "tool_name") or "tool"))
+    return Part("call", _arguments(_first(data, "arguments", "args", "input", "server_tool_call")),
+                str(call_id or _first(data, "call_id", "tool_call_id", "toolCallId", "id") or ""), str(_first(data, "name", "tool_name", "toolName") or "tool"))
 
 
 def _result(data: dict[str, Any]) -> Part:
-    output = _first(data, "content", "output", "response", "result")
+    output = _first(data, "content", "output", "response", "result", "server_tool_call_response")
     text = _text(output)
-    if not text.strip() and isinstance(output, list):  # a picture or a list of hits is not an empty result
+    if not text.strip() and isinstance(output, list):  # a picture or a list of hits is not an empty result, a text without words is
         text = "\n".join(" ".join(str(v) for v in (f"[{b['type']}]", b.get("title"), b.get("url")) if v)
-                         if isinstance(b, dict) and "type" in b else _arguments(b) for b in output)
-    return Part("result", text, str(_first(data, "tool_use_id", "tool_call_id", "call_id", "id") or ""), str(_first(data, "name", "tool_name") or ""),
-                bool(data.get("is_error") or data.get("error") or data.get("status") == "error" or data.get("part_kind") == "retry-prompt"))
+                         if isinstance(b, dict) and "type" in b else _arguments(b) for b in output
+                         if not (isinstance(b, dict) and b.get("type") in TEXTS))
+    return Part("result", text, str(_first(data, "tool_use_id", "tool_call_id", "call_id", "toolCallId", "id") or ""),
+                str(_first(data, "name", "tool_name", "toolName") or ""),
+                bool(data.get("is_error") or data.get("error") or data.get("status") == "error" or data.get("outcome") in FAILED_OUTCOMES
+                     or data.get("part_kind") == "retry-prompt"))
 
 
 def _part(block: Any) -> Part | None:
@@ -197,6 +216,8 @@ def _parts(message: dict[str, Any]) -> list[Part]:
         return [_call(message)]
     if message.get("type") in RESULTS:
         return [_result(message)]
+    if isinstance(message.get("tool_responses"), list):  # AutoGen 0.2: the results of several calls in one message
+        return [_result(response) for response in message["tool_responses"]]
     content = _first(message, "content", "parts", "refusal")
     found = [p for b in content if (p := _part(b))] if isinstance(content, list) else [Part("text", _text(content))]
     if _role(message) in ("tool", "function") and not any(p.kind == "result" for p in found):
@@ -222,11 +243,28 @@ def _unwrapped(entry: dict[str, Any]) -> dict[str, Any]:
     return {"type": str((entry.get("id") or [""])[-1]) if "lc" in entry else entry.get("type"), **inner}
 
 
+def _read(entry: dict[str, Any], position: int) -> tuple[dict[str, Any], list[Part]]:
+    """A message and what it holds."""
+    try:
+        message = _unwrapped(entry)
+        return message, _parts(message)
+    except MISSHAPEN as error:
+        raise _unreadable("message", position, error) from error
+
+
+MISSHAPEN = (AttributeError, KeyError, OverflowError, TypeError, ValueError)  # what reading data of another form raises
+
+
+def _unreadable(what: str, position: int, error: Exception) -> ValueError:
+    """An error that names the place in the log, for a part of it that does not have the form of any known one."""
+    return ValueError(f"{what} {position} of the log (counted from 0) does not have the expected structure ({type(error).__name__}: {error})")
+
+
 def _is_message(entry: Any) -> bool:
     if not isinstance(entry, dict):
         return False
     message = _unwrapped(entry)
-    return any(key in message for key in ("name", "agent", "source", "role", "content", "parts")) or message.get("type") in CALLS | RESULTS
+    return any(key in message for key in ("name", "agent", "source", "role", "content", "parts")) or str(message.get("type")) in CALLS | RESULTS
 
 
 # --- which result belongs to which call ----------------------------------------------------------------------
@@ -237,8 +275,9 @@ class _Request:
 
     run: str
     part: Part
-    place: int  # the message or the span that asks for it
+    place: int  # the message, the response or the span that asks for it
     step: Step | None = None
+    wider: tuple[str, ...] = ()  # the further ids of its message: those of the conversation, the session or the thread
 
 
 def _alike(asked: str, given: str) -> int:
@@ -274,51 +313,100 @@ class _Calls:
 
     def __init__(self) -> None:
         self.waiting: dict[str, dict[int, _Request]] = {}  # of every run, in the order in which they were asked for
-        self.named: dict[tuple[str, str, str], list[_Request]] = {}  # the same by their id, by the whole call, and by the tool
-        self.count: dict[str, int] = {}
+        # the same by their id, by the whole call and by the tool, and there by the message that asks: a result looks
+        # at the latest message only, so that it finds its call as fast in a long log as in a short one
+        self.named: dict[tuple[str | None, str, str], dict[int, dict[int, _Request]]] = {}
         self.answered: set[str] = set()  # runs that show the result of some call
+
+    @staticmethod
+    def _names(request: _Request) -> set[tuple[str | None, str, str]]:
+        """Under what a result finds a request: its id, the whole call and the tool, where a result with an id of its own
+        takes a request by that id or one that has none. Each of them in its run, under the further ids of its message
+        and, for a result whose message has no such id, in any run (None)."""
+        part = request.part
+        names = {("call", _spelled(part.name, part.text)), ("tool", part.name), ("tool", "")}
+        names = {("id", part.id), *names} if part.id else {*names, *((f"{what} without id", name) for what, name in names)}
+        return {(scope, what, name) for what, name in names for scope in (request.run, *request.wider, None)}
 
     def ask(self, request: _Request) -> _Request:
         self.waiting.setdefault(request.run, {})[id(request)] = request
-        part = request.part
-        for what, name in {("id", part.id), ("call", _spelled(part.name, part.text)), ("tool", part.name), ("tool", "")}:
-            self.named.setdefault((request.run, what, name), []).append(request)
-        self.count[request.run] = self.count.get(request.run, 0) + 1
+        for name in self._names(request):
+            self.named.setdefault(name, {}).setdefault(request.place, {})[id(request)] = request
         return request
 
-    def _open(self, run: str, what: str, name: str) -> list[_Request]:
-        """The requests with this id, call or tool that still wait."""
-        waiting = self.waiting.get(run, {})
-        found = self.named[run, what, name] = [r for r in self.named.get((run, what, name), []) if id(r) in waiting]
-        return found
+    def _first(self, runs: tuple[str | None, ...], what: str, name: str) -> _Request | None:
+        """Of the requests with this id, call or tool that still wait, the first one in the latest message that asks. The
+        first of the runs that holds one decides, and for an id the first run that has ever used it: the second copy of
+        a result takes no call of another run."""
+        for run in runs:
+            asked = self.named.get((run, what, name))
+            if asked or (asked is not None and what == "id"):
+                return next(iter(asked[next(reversed(asked))].values())) if asked else None
+        return None
 
     def close(self, request: _Request) -> None:
         """Note that a request has its result."""
         self.answered.add(request.run)
-        self.waiting[request.run].pop(id(request), None)
+        if self.waiting[request.run].pop(id(request), None) is not None:
+            for name in self._names(request):
+                asked = self.named[name]
+                del asked[request.place][id(request)]
+                if not asked[request.place]:
+                    del asked[request.place]
 
-    def answer(self, run: str, result: Part, arguments: str = "") -> _Request | None:
-        """The request that a result or an execution belongs to: the one with its id. Where one side has no id, the same
-        tool with the same arguments, then the order, and never the name of the tool alone when the arguments differ.
-        When an id or a call was used twice, the latest message that asks for it is meant."""
-        fitting = self._open(run, "id", result.id) if result.id else []
-        if not fitting and arguments.strip():
-            fitting = [r for r in self._open(run, "call", _spelled(result.name, arguments)) if not (result.id and r.part.id)]
-        if not fitting:
-            fitting = [r for r in self._open(run, "tool", result.name) if not (result.id and r.part.id)]
-            if arguments.strip():
-                level = [(_alike(r.part.text, arguments), r) for r in fitting[-200:]]  # of hundreds, the latest are meant
-                best = max((agree for agree, _ in level), default=0)
-                fitting = [r for agree, r in level if best and agree == best]
-        if not fitting:
-            return None
-        found = next(r for r in fitting if r.place == fitting[-1].place)
-        self.close(found)
+    def answer(self, run: str, result: Part, arguments: str = "", wider: tuple[str | None, ...] = ()) -> _Request | None:
+        """The request that a result or an execution belongs to: the one with its id, in its own run first and then
+        under the further ids of its message (``wider``). Where one side has no id, the same tool with the same
+        arguments, then the order, and never the name of the tool alone when the arguments differ. When an id or a call
+        was used twice, the latest message that asks for it is meant."""
+        loose = " without id" if result.id else ""
+        runs = (run, *wider)
+        found = self._first(runs, "id", result.id) if result.id else None
+        if found is None and arguments.strip():
+            found = self._first(runs, f"call{loose}", _spelled(result.name, arguments))
+        if found is None and arguments.strip():
+            asked = next((a for scope in runs if (a := self.named.get((scope, f"tool{loose}", result.name)))), {})
+            latest = islice((r for place in reversed(asked.values()) for r in reversed(place.values())), 200)  # of hundreds, the latest are meant
+            level = [(_alike(r.part.text, arguments), r) for r in reversed(list(latest))]
+            best = max((agree for agree, _ in level), default=0)
+            fitting = [r for agree, r in level if best and agree == best]
+            found = next((r for r in fitting if r.place == fitting[-1].place), None)
+        elif found is None:
+            found = self._first(runs, f"tool{loose}", result.name)
+        if found is not None:
+            self.close(found)
         return found
 
     def never_ran(self) -> list[_Request]:
-        """The requests without a result. A run that shows no result at all says nothing about them, unless it made one call only."""
-        return [r for run, waiting in self.waiting.items() if run in self.answered or self.count[run] == 1 for r in waiting.values()]
+        """The requests without a result. A run that shows no result at all says nothing about them."""
+        return [r for run, waiting in self.waiting.items() if run in self.answered for r in waiting.values()]
+
+
+class _Stray(NamedTuple):
+    """A result with an id that no call of its run has."""
+
+    step: Step
+    run: str
+    wider: tuple[str | None, ...]
+    tool: str  # as the result names it, or nothing
+
+
+def _unanswered(left: list[_Request], strays: list[_Stray]) -> list[Step]:
+    """The calls of which the log shows for certain that they have no result. A result with an id that no call has may
+    be that of a call whose id was rewritten on the way. It stands for one call that was requested before it and has no
+    result of its own, as a result without an id would: of the same tool when it names one, in the latest message that
+    asks. Results that name their tool choose first, so that the order of results beside each other changes nothing."""
+    for named in (True, False) if strays else ():
+        spare = _Calls()
+        moments: list[tuple[int, _Request | _Stray]] = [(r.step.index, r) for r in left if r.step is not None]
+        moments += [(stray.step.index, stray) for stray in strays if bool(stray.tool) == named]
+        for _, item in sorted(moments, key=lambda moment: moment[0]):
+            if isinstance(item, _Request):
+                spare.ask(_Request(item.run, item.part._replace(id=""), item.place, item.step, item.wider))
+            else:
+                spare.answer(item.run, Part("result", "", name=item.tool), wider=item.wider)
+        left = [r for waiting in spare.waiting.values() for r in waiting.values()]
+    return [r.step for r in left if r.step is not None]
 
 
 # --- chat messages -------------------------------------------------------------------------------------------
@@ -336,41 +424,55 @@ def from_messages(messages: list[dict[str, Any]], *, question: str = "",
                   tool_agents: set[str] | None = None) -> Trace:
     """Chat messages with an agent ``name`` (AutoGen, Magentic-One, CaptainAgent, Who&When) or plain messages of
     OpenAI, Anthropic, Gemini, LangChain and Pydantic AI. Tool calls become steps of the calling agent; tool results
-    become tool steps that point at their call. ``meta["message"]`` of a step is the position of its message in the list."""
+    become tool steps that point at their call. ``meta["message"]`` of a step is the position of its message in the list.
+    Calls that are written as messages of their own, as OpenAI does in responses and AutoGen in its events, are one turn
+    with the text of the same agent before them, as they are in a chat message.
+
+    A result belongs to the call with its id: in its own run (the first of ``trace_id``, ``run_id``, ``conversation_id``,
+    ``session_id`` and ``thread_id`` that its message carries), else in a message that shares a further one of these
+    ids with it, or that carries none. Two runs that share no id are never joined."""
     if messages and not any(_is_message(m) for m in messages):
         raise ValueError(f"no messages found in the log: {UNREADABLE}")
     steps: list[Step] = []
     tool_agents = set(tool_agents or set())
     calls = _Calls()
-    strays: list[tuple[Step, str, str]] = []  # results that belong to no call: the step, its run, its tool
+    strays: list[_Stray] = []
+    before = ""  # the run of the message before
     for position, entry in enumerate(messages):
         if not isinstance(entry, dict) or entry.get("type") == "reasoning":
             continue
-        message = _unwrapped(entry)
+        message, parts = _read(entry, position)
         request = message.get("type") in CALLS  # its name is the name of the tool
         raw_name = str((None if request else message.get("name")) or message.get("agent") or message.get("source")
                        or _role(message) or ("assistant" if request else "unknown"))
         agent = _agent_name(raw_name)
         meta: dict[str, Any] = {"raw": raw_name, "message": position}
-        run = str(_first(message, *RUN_IDS) or "")
-        parts = _parts(message) or [Part("text", "")]
+        ids = [str(message[key]) for key in RUN_IDS if message.get(key) is not None]
+        run = ids[0] if ids else ""
+        place = position
+        if (steps and steps[-1].agent == agent and steps[-1].kind != "tool_result" and run == before and parts and all(part.kind == "call" for part in parts)
+                and not any(part.id and steps[-1].turn in calls.named.get((run, "id", part.id), ()) for part in parts)):  # no response uses an id twice
+            place = meta["response"] = steps[-1].turn
+        before = run
+        others: tuple[str | None, ...] = (*ids[1:], "") if ids else (None,)  # where else the call of a result may stand
+        parts = parts or [Part("text", "")]
         for part in parts:
             if part.kind == "result":
-                asked = calls.answer(run, part)
+                asked = calls.answer(run, part, wider=others)
                 if asked is not None and asked.step is not None:
                     tool = asked.part.name
                     _add(steps, tool, part.text, "tool_result", tool, part.failed, **meta, call=asked.step.index)
                 else:
                     tool = part.name or "tool"
-                    strays.append((_add(steps, tool, part.text, "tool_result", tool, part.failed, **meta), run, part.name))
+                    step = _add(steps, tool, part.text, "tool_result", tool, part.failed, **meta)
+                    if part.id and not any((scope, "id", part.id) in calls.named for scope in (run, *others)):
+                        strays.append(_Stray(step, run, others, part.name))
             elif part.kind == "call":
-                calls.ask(_Request(run, part, position, _add(steps, agent, f"{part.name}({part.text})", "tool_call", part.name, **meta)))
+                calls.ask(_Request(run, part, place, _add(steps, agent, f"{part.name}({part.text})", "tool_call", part.name, **meta), tuple(ids[1:])))
             elif part.text.strip() or len(parts) == 1:
                 _add(steps, part.name or agent, part.text, **meta)
-    for left in calls.never_ran():
-        if left.step is not None and not any(run == left.run and name in ("", left.part.name) and stray.index > left.step.index
-                                             for stray, run, name in strays):
-            left.step.meta["ran"] = False
+    for left in _unanswered(calls.never_ran(), strays):
+        left.meta["ran"] = False
     for step in steps:
         if step.kind == "message" and TOOL_AGENT.search(step.agent) and not PERSON.search(step.agent):
             tool_agents.add(step.agent)
@@ -427,23 +529,53 @@ def _history(parts: list[Part]) -> dict[Part, Part]:
     return found
 
 
+def _spans(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The spans in the order of their start, each with its place in the file and with its times and attributes as plain values."""
+    out: list[dict[str, Any]] = []
+    try:
+        for resource in data.get("resourceSpans", []):
+            for scope in resource.get("scopeSpans", []):
+                for span in scope.get("spans", []):
+                    start = int(span.get("startTimeUnixNano") or 0)
+                    out.append({**span, "place": len(out), "start": start, "end": max(start, int(span.get("endTimeUnixNano") or 0)),
+                                "known": {item.get("key"): _attribute(item.get("value")) for item in span.get("attributes") or []}})
+    except MISSHAPEN as error:
+        raise _unreadable("span", len(out), error) from error
+    return sorted(out, key=lambda span: int(span["start"]))
+
+
 def from_otlp(data: dict[str, Any], *, question: str = "", tool_agents: set[str] | None = None,
               run: int | str | None = None) -> Trace:
     """OpenTelemetry GenAI spans (OTLP JSON): agent invocations, model calls and tool executions in time order. A call
-    that a model asks for and its execution are one step, an output takes its place when it ends. Several traces in the
-    data are read as one run, unless ``run`` names one of them: its trace id, or its position (0 is the first)."""
-    spans = [span for resource in data.get("resourceSpans", []) for scope in resource.get("scopeSpans", [])
-             for span in scope.get("spans", [])]
-    spans.sort(key=lambda s: int(s.get("startTimeUnixNano") or 0))
-    if run is not None:
-        ids = list(dict.fromkeys(str(s.get("traceId") or "") for s in spans))
-        spans = [s for s in spans if str(s.get("traceId") or "") == _pick(ids, run)]
+    that a model asks for and its execution are one step, an output takes its place when it ends. A trace is one run,
+    and so are all traces that share a ``gen_ai.conversation.id``. Several runs in the data are read as one, unless
+    ``run`` names one of them: its trace or conversation id, or its position (0 is the first)."""
+    spans = _spans(data)
     traces = [str(s.get("traceId") or "") for s in spans]
-    attributes = [{item.get("key"): _attribute(item.get("value")) for item in span.get("attributes") or []} for span in spans]
-    starts = [int(s.get("startTimeUnixNano") or 0) for s in spans]
-    ends = [max(start, int(s.get("endTimeUnixNano") or 0)) for start, s in zip(starts, spans)]
+    # an instrumentation may give every call of a model and every tool a trace of its own: the conversation holds them together
+    heads: dict[tuple[str, str], tuple[str, str]] = {}  # a trace or a conversation, and a trace of the run that it belongs to
+
+    def run_of(name: tuple[str, str]) -> tuple[str, str]:
+        while name in heads:
+            name = heads[name]
+        return name
+
+    for trace, span in zip(traces, spans):
+        if talk := span["known"].get("gen_ai.conversation.id"):
+            mine, known = run_of(("trace", trace)), run_of(("conversation", str(talk)))
+            if known != mine:
+                heads[known if known[0] == "conversation" else mine] = mine if known[0] == "conversation" else known
+    runs = [run_of(("trace", trace))[1] for trace in traces]
+    if run is not None:
+        named = next((name for name in (("trace", str(run)), ("conversation", str(run))) if name in heads or name[1] in runs), None)
+        chosen = run_of(named)[1] if named else _pick(list(dict.fromkeys(runs)), run)
+        spans, traces = [s for s, name in zip(spans, runs) if name == chosen], [t for t, name in zip(traces, runs) if name == chosen]
+        runs = [chosen] * len(spans)
+    attributes: list[dict[str, Any]] = [s["known"] for s in spans]
+    starts: list[int] = [s["start"] for s in spans]
+    ends: list[int] = [s["end"] for s in spans]
     operations = [str(a.get("gen_ai.operation.name") or "") for a in attributes]
-    position = {(trace, s.get("spanId")): i for i, (trace, s) in enumerate(zip(traces, spans))}
+    position = {(trace, str(s["spanId"])): i for i, (trace, s) in enumerate(zip(traces, spans)) if s.get("spanId")}
 
     def failed(i: int) -> bool:
         code = (spans[i].get("status") or {}).get("code")
@@ -455,15 +587,23 @@ def from_otlp(data: dict[str, Any], *, question: str = "", tool_agents: set[str]
         current: int | None = i
         while current is not None and current not in line:
             line.append(current)
-            current = position.get((traces[current], spans[current].get("parentSpanId")))
+            current = position.get((traces[current], str(spans[current].get("parentSpanId"))))
         return line
 
     lines = [ancestors(i) for i in range(len(spans))]
     names = [next((str(attributes[j]["gen_ai.agent.name"]) for j in line if attributes[j].get("gen_ai.agent.name")), "agent") for line in lines]
     models = [i for i, operation in enumerate(operations) if operation in MODEL_CALLS]
     speakers = [i for i, operation in enumerate(operations) if operation in (*MODEL_CALLS, "invoke_agent")]
-    said = {i: _genai_parts(attributes[i].get("gen_ai.output.messages") or attributes[i].get("gen_ai.completion")) for i in speakers}
-    given = {i: _genai_parts(attributes[i].get("gen_ai.input.messages") or attributes[i].get("gen_ai.prompt")) for i in models}
+
+    def held(i: int, *names: str) -> list[Part]:
+        """What the first of these attributes holds that is there."""
+        try:
+            return _genai_parts(next((found for name in names if (found := attributes[i].get(name))), None))
+        except MISSHAPEN as error:
+            raise _unreadable("span", spans[i]["place"], error) from error
+
+    said = {i: held(i, "gen_ai.output.messages", "gen_ai.completion") for i in speakers}
+    given = {i: held(i, "gen_ai.input.messages", "gen_ai.prompt") for i in models}
     words = {i: "\n".join(p.text for p in parts if p.kind == "text" and p.text) for i, parts in said.items()}
     inside: dict[int, set[str]] = {}  # what the model calls inside a span said
     for i in models:
@@ -495,40 +635,43 @@ def from_otlp(data: dict[str, Any], *, question: str = "", tool_agents: set[str]
 
     def repeated(i: int, part: Part) -> bool:
         """Whether a span inside or around this one has asked for the same already, or the output is a history that holds the result."""
-        places = asked_before.get((traces[i], part), [])
+        places = asked_before.get((runs[i], part), [])
         return bool(places) and (any(p.kind == "result" and p.id == part.id for p in said[i]) or any(j in lines[i] or i in lines[j] for j in places))
 
     # a model asks for tools when it ends, a tool runs when it starts; ids that a provider uses again need this order
     calls = _Calls()
     tools = [i for i, operation in enumerate(operations) if operation == "execute_tool" and not covered(i)]
     ran: dict[int, _Request] = {}
-    for _, runs, i in sorted([(ends[i], 0, i) for i in speakers] + [(starts[i], 1, i) for i in tools]):
-        if runs:
-            if found := calls.answer(traces[i], execution(i), arguments(i)):
+    for _, executes, i in sorted([(ends[i], 0, i) for i in speakers] + [(starts[i], 1, i) for i in tools]):
+        if executes:
+            if found := calls.answer(runs[i], execution(i), arguments(i)):
                 ran[i] = found
         else:
-            asked = [calls.ask(_Request(traces[i], p, i)) for p in said[i] if p.kind == "call" and not repeated(i, p)]
+            asked = [calls.ask(_Request(runs[i], p, i)) for p in said[i] if p.kind == "call" and not repeated(i, p)]
             requests += asked
             for request in asked:
                 asked_before.setdefault((request.run, request.part), []).append(i)
     for i in tools:
         if i not in ran:  # started before the model had finished, or never asked for in this log
             tool = execution(i)
-            ran[i] = (calls.answer(traces[i], tool, arguments(i))
-                      or _Request(traces[i], Part("call", arguments(i), tool.id, tool.name), i))
-            calls.answered.add(traces[i])
+            ran[i] = (calls.answer(runs[i], tool, arguments(i))
+                      or _Request(runs[i], Part("call", arguments(i), tool.id, tool.name), i))
+            calls.answered.add(runs[i])
     shown: dict[tuple[str, Part], list[tuple[int, Part]]] = {}  # the model calls that were given a result, by the request for it
     for i in models:
         for part, result in _history(given[i]).items():
-            shown.setdefault((traces[i], part), []).append((i, result))
-    told: dict[int, tuple[int, Part]] = {}  # what a later model call was given as the result of a request
+            shown.setdefault((runs[i], part), []).append((i, result))
+    # what the output itself holds as the result of a request, as for a tool that the provider runs, or what a later model call was given
+    told: dict[int, tuple[int, Part]] = {}
     for request in requests:
-        seen = next(((i, result) for i, result in shown.get((request.run, request.part), []) if starts[i] >= ends[request.place]), None)
+        own = next(((request.place, p) for p in said[request.place] if p.kind == "result" and p.id and p.id == request.part.id), None)
+        seen = own or next(((i, result) for i, result in shown.get((request.run, request.part), []) if starts[i] >= ends[request.place]), None)
         if seen is not None:
             told[id(request)] = seen
             calls.close(request)
     missing = {id(r) for r in calls.never_ran()}
     executed = {id(r) for r in ran.values()}
+    after = {r.place for r in requests if id(r) not in executed and told.get(id(r), (None,))[0] == r.place}  # such an output speaks after its result
 
     # (time, span, order in it, what happened)
     moments: list[tuple[int, int, int, str, Any]] = []
@@ -538,7 +681,7 @@ def from_otlp(data: dict[str, Any], *, question: str = "", tool_agents: set[str]
         if words[i].strip() and words[i].strip() in inside.get(i, ()) and not broke:
             continue
         if words[i] or broke or not any(p.kind == "call" for p in said[i]):
-            moments.append((starts[i] if agent_only and not words[i] and not broke else ends[i], i, 0, "message", broke))
+            moments.append((starts[i] if agent_only and not words[i] and not broke else ends[i], i, (1 << 29) if i in after else 0, "message", broke))
     begun = {id(request): starts[i] for i, request in ran.items()}
     for order, request in enumerate([*requests, *(r for i, r in ran.items() if r.place == i)], 1):
         at = ends[request.place] if request.place in said else starts[request.place]
@@ -546,13 +689,13 @@ def from_otlp(data: dict[str, Any], *, question: str = "", tool_agents: set[str]
         moments.append((at, request.place, order, "call", request))
         if id(request) in told and id(request) not in executed:
             i, answer = told[id(request)]
-            moments.append((starts[i], i, -1, "told", (request, answer)))
+            moments.append((at, i, order, "told", (request, answer)) if i == request.place else (starts[i], i, -1, "told", (request, answer)))
         begun[id(request)] = at
     moments += [(max(ends[i], begun[id(request)]), i, 1 << 30, "result", request) for i, request in ran.items()]
     steps: list[Step] = []
     made: dict[int, int] = {}
     for _, i, _, what, item in sorted(moments, key=lambda m: m[:3]):
-        meta = {"span": spans[i].get("spanId"), "trace": traces[i]}
+        meta: dict[str, Any] = {"span": spans[i].get("spanId"), "trace": traces[i], "run": runs[i]}
         if what == "message":
             recorded = any(key in attributes[i] for key in ("gen_ai.output.messages", "gen_ai.completion"))
             _add(steps, names[i], words[i], error=item, operation=operations[i], recorded=recorded, **meta)
@@ -578,7 +721,8 @@ def from_otlp(data: dict[str, Any], *, question: str = "", tool_agents: set[str]
 
 def load(path: str | Path, **kwargs: Any) -> Trace:
     """A trace from a file: a list of messages, {"history"|"messages": [...]} (with an optional "question"), OTLP JSON
-    or JSON lines. When the file holds several runs, ``run`` picks one: its position (0 is the first) or its trace id."""
+    or JSON lines. When the file holds several runs, ``run`` picks one: its position (0 is the first), or the id of its
+    trace or conversation."""
     text = Path(path).read_text(encoding="utf-8-sig")
     try:
         return from_data(json.loads(text), **kwargs)

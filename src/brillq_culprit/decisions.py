@@ -34,7 +34,7 @@ from .trace import OUTSIDE, Signal, Step, Trace
 
 STATE = re.compile(r"\b(?:already|no longer|non-\w+|not (?:pending|open|active|editable|modifiable|eligible|allowed)|status|state|locked|closed|"
                    r"finali[sz]ed|expired|conflict|cannot be \w+|can(?:not|'t) (?:cancel|change|edit|exchange|modify|refund|return|update))\b", re.I)
-OBJECTION = re.compile(r"\bi (?:only|just) (?:wanted|meant|needed)\b|"
+OBJECTION = re.compile(r"\bi (?:only|just) (?:wanted|meant|needed)\b(?! to (?:ask|check|confirm|find out|know|let you|make sure|say|see|thank|understand|verify))|"
                        r"\b(?:i )?(?:did ?n[o'\u2019]t|never) (?:actually )?(?:ask(?:ed)?|want(?:ed)?|mean(?:t)?|sa(?:y|id)|request(?:ed)?|agree(?:d)?|mention(?:ed)?|approve(?:d)?)\b|"
                        r"\b(?:that|this|it)(?:'s| is| was) (?:not (?:right|correct|what)|wrong|incorrect|a mistake)\b|\bnot what i\b|"
                        r"\bwhy (?:did|would|have) you\b|\b(?:undo|revert|reverse) (?:that|this|it)\b|\byou (?:were not|weren'?t) supposed to\b|\byou should(?: not|n'?t) have\b", re.I)
@@ -44,7 +44,7 @@ EXISTING = re.compile(r"(?:^|_|(?<=[a-z]))(?:id|ID|Id|uuid|sku|ref|reference|(?:
                       r"_?[nN]umber)s?$")  # an argument that names a thing which has to be there
 BRINGS_IN = frozenset(["add", "book", "create", "generate", "insert", "open", "put", "register", "save", "schedule", "upload", "write"])  # may name a thing first
 NUMBERS = {word: n for n, word in enumerate(["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"], 2)}
-COUNTED = re.compile(rf"\b(\d{{1,4}}|{'|'.join(NUMBERS)})[ ]+(?:[\w'-]+[ ]+){{0,2}}?({'|'.join(FLAGS).replace('_', ' ')})\b", re.I)
+COUNTED = re.compile(rf"(?<![\w$\u20ac\u00a3.,-])(\d{{1,4}}|{'|'.join(NUMBERS)})[ ]+(?:[\w'-]+[ ]+){{0,2}}?({'|'.join(FLAGS).replace('_', ' ')})\b", re.I)
 
 
 @dataclass
@@ -55,6 +55,7 @@ class Call:
     tool: str
     arguments: dict[str, Any]
     answer: int | None = None  # the step with its result
+    at: int = 0  # the place of this result among the steps, when those of a round stand in the order of their calls
     failed: bool = False
 
     def things(self) -> set[str]:
@@ -71,19 +72,20 @@ def find_decisions(trace: Trace, failed: dict[int, int]) -> list[Signal]:
     done: dict[str, list[Call]] = {}  # those that worked, by the things they were about
     last: Call | None = None  # the last one that worked since the user spoke
     spoken = False
-    for step, author in zip(trace.steps, trace.authors()):
+    authors = trace.authors()
+    for at, step in enumerate(trace.in_order()):
         i = step.index
         if trace.is_tool(step):
-            call = made.pop(author, None)
+            call = made.pop(authors[i], None)
             if call is not None:
-                call.answer = i
+                call.answer, call.at = i, at
                 if i not in failed:
                     last = call
                     for name in call.things():
                         done.setdefault(name, []).append(call)
                 elif STATE.search(step.content[:400]):
                     out += _locked_out(call, done, records)
-            records.learn(i, step.content)
+            records.learn(at, step.content)
         elif step.agent in OUTSIDE:
             if step.agent in ("user", "human"):
                 if spoken and last is not None and OBJECTION.search(step.content):
@@ -103,7 +105,7 @@ def _locked_out(refused: Call, done: dict[str, list[Call]], records: Records) ->
     """A tool refuses because of the state of a thing, and it was an earlier call that brought it into this state."""
     for name in sorted(refused.things()):
         for call in reversed(done.get(name, [])[-20:]):
-            if name in records.latest and records.state(name) == records.state(name, call.answer):
+            if name in records.latest and records.state(name) == records.state(name, call.at):
                 continue  # this call did not change its state
             yield Signal(call.step, "locked-out", 3.0, f"after this call nothing more could be done with {name}: at step "
                          f"{refused.answer} the tool refused {refused.tool}", [refused.answer or refused.step])
@@ -203,6 +205,7 @@ def _from_nowhere(trace: Trace, failed: set[int]) -> Iterator[Signal]:
     """A call names a thing by an id that neither the user nor a tool has mentioned. A look-up that finds it shows that
     the log leaves something out; a log without the question or without results cannot tell."""
     heard = [_letters(trace.question)]
+    settled: set[str] = set()  # the names that were looked for already
     if not trace.question:
         return
     for step in trace.steps:
@@ -218,21 +221,32 @@ def _from_nowhere(trace: Trace, failed: set[int]) -> Iterator[Signal]:
         for key, value in arguments(step).items():
             for name in values(value) if EXISTING.search(key) else ():
                 plain = _letters(name)
-                if 4 <= len(plain) <= 40 and any(c.isdigit() for c in plain) and not any(plain in text for text in heard):
+                if not 4 <= len(plain) <= 40 or not any(c.isdigit() for c in plain) or plain in settled:
+                    continue
+                settled.add(plain)
+                # a name is mostly used soon after the user or a tool gave it, so the question and the latest texts come first
+                if plain not in heard[0] and not any(plain in text for text in reversed(heard)):
                     heard.append(plain)
                     yield Signal(step.index, "unknown-name", 2.0, f"uses {key} {name}, which neither the user nor a tool has named")
 
 
+def _shape(name: str) -> str:
+    """The kind of a name: "a0" for W17 and for order-204, "a" for an address."""
+    return re.sub(r"\d+", "0", re.sub(r"[^\W\d]+", "a", _letters(name)))
+
+
 def _of_another_thing(trace: Trace) -> Iterator[Signal]:
-    """A look-up returns the record of another thing than the one asked for, and an agent goes on with it."""
+    """A look-up returns the record of another thing than the one asked for, and an agent goes on with it. A result that
+    holds the name asked for somewhere, or that names things in another way, is no such record."""
     wrong: tuple[Step, Any, Any] | None = None
-    for step in trace.steps:
+    for step in trace.in_order():
         if step.is_tool and isinstance(step.meta.get("call"), int):
             call = trace.steps[step.meta["call"]]
             found: dict[str, Any] = next((data for _, data in nested(step.content) if isinstance(data, dict)), {})
             for key, asked in arguments(call).items() if _looks_up(deed(call.tool, arguments(call))) else ():
                 got = found.get(key)
-                if NAMES.search(key) and isinstance(asked, (str, int)) and isinstance(got, (str, int)) and _letters(str(asked)) != _letters(str(got)):
+                if (NAMES.search(key) and isinstance(asked, (str, int)) and isinstance(got, (str, int)) and _shape(str(asked)) == _shape(str(got))
+                        and _letters(str(asked)) not in _letters(step.content)):
                     wrong = step, asked, got
         elif wrong is not None and trace.acts(step):
             result, asked, got = wrong

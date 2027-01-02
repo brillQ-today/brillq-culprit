@@ -134,6 +134,7 @@ def report(result: Attribution, trace: Trace) -> str:
     facts: list[tuple[str, object]] = [(result.label, "none" if result.step is None else result.step),
                                        ("Agent", result.agent or "none"),
                                        ("Confidence", "none" if result.step is None else f"{result.confidence}: {result.why_so_sure()}"),
+                                       *([("Note", result.note)] if result.note else []),
                                        ("Steps in the run", len(trace)),
                                        ("Agents", len(trace.agents())), ("Method", result.method)]
     causes = result.causes

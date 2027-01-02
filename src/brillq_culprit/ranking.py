@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
@@ -20,7 +21,7 @@ THRESHOLD = 2.0  # from this weight on, the evidence at a turn counts as strong
 FLOOR = 0.05  # one run in twenty is lost where nothing points at, so no step of several gets more than about 95%
 PRIORS = frozenset({"first-contribution", "first-change", "hand-over"})  # usual places of a mistake, not evidence of one
 PROOF = frozenset({  # shown by a record, by what followed or by the expected calls, not by the wording of a step
-    "already-so", "claimed-change", "locked-out", "miscount", "not-executed", "objection", "other-record", "unexpected-call"})
+    "already-so", "locked-out", "not-executed", "objection", "other-record", "unexpected-call"})
 WEIGHTS: dict[str, float] = json.loads(resources.files(__package__).joinpath("assets", "ranking.json").read_text("utf-8"))["weights"]
 
 
@@ -38,19 +39,21 @@ class Candidate:
     @property
     def score(self) -> float:
         """The weight of all signals, the usual places included."""
-        return sum(s.weight for s in self.signals)
+        return sum(_by_kind(self.signals).values())
 
     @property
     def evidence(self) -> float:
         """The weight of what the log itself shows."""
-        return sum(s.weight for s in self.signals if s.kind not in PRIORS)
+        return sum(_by_kind(s for s in self.signals if s.kind not in PRIORS).values())
 
     @property
     def strength(self) -> int:
-        """2 when two kinds of evidence agree here, or one that a record or what followed proves; 1 when one kind
-        alone reaches the threshold; 0 below it."""
-        kinds = {s.kind for s in self.signals} - PRIORS
-        return 0 if self.evidence < THRESHOLD else 2 if len(kinds) > 1 or kinds & PROOF else 1
+        """0 when no kind of evidence here reaches the threshold, and several weak ones do not reach it together. 1 when
+        one does and stands alone. 2 when another kind agrees with it, or when a record or what followed proves it."""
+        kinds = _by_kind(s for s in self.signals if s.kind not in PRIORS)
+        if max(kinds.values(), default=0.0) < THRESHOLD:
+            return 0
+        return 2 if kinds.keys() & PROOF or sum(weight >= 1 for weight in kinds.values()) > 1 else 1
 
     @property
     def why(self) -> str:
@@ -63,6 +66,12 @@ class Candidate:
         return {"step": self.step, "agent": self.agent, "probability": round(self.probability, 3), "why": self.why,
                 "score": round(self.score, 2), "evidence": round(self.evidence, 2),
                 "signals": [{"kind": s.kind, "weight": s.weight, "reason": s.reason, "evidence": s.evidence} for s in self.signals]}
+
+
+def _by_kind(signals: Iterable[Signal]) -> dict[str, float]:
+    """The kinds of signals, each with the weight of the strongest one: eight failed calls in a turn do not say eight
+    times as much as one."""
+    return {s.kind: s.weight for s in sorted(signals, key=lambda s: s.weight)}
 
 
 def turns(trace: Trace, signals: list[Signal]) -> list[tuple[list[Step], list[Signal]]]:
@@ -92,7 +101,7 @@ def _sizes(cut: list[tuple[list[Step], list[Signal]]]) -> list[int]:
 
 def features(trace: Trace, cut: list[tuple[list[Step], list[Signal]]]) -> list[dict[str, float]]:
     """The ten features of every turn. None of them depends on the name of an agent, a framework or a benchmark."""
-    failed = failures(trace)
+    failed, rounds = failures(trace), trace.rounds()
     idle = {*failed.values(), *(step.index for step in trace.steps if step.never_ran)}  # calls that did nothing
     found = [Candidate(steps[0].index, "", signals) for steps, signals in cut]
     strongest = max(((c.strength, 0.0 if c.strength else c.score) for c in found), default=(0, 0.0))
@@ -109,7 +118,7 @@ def features(trace: Trace, cut: list[tuple[list[Step], list[Signal]]]) -> list[d
             "longer than the one before": min(3.0, math.log1p(size / (1 + before))) / 3,
             "opens the run": float(not out),
             "changes something": float(not team and any(alters(s) and s.index not in idle for s in steps)),  # not learned for teams
-            "follows a failure": float(steps[0].index - 1 in failed),
+            "follows a failure": float(any(n in failed for n in range(rounds[max(0, steps[0].index - 1)], steps[0].index))),
             "evidence": min(candidate.evidence, 6.0) / 3,
             "proof": float(any(s.kind in PROOF and s.weight >= THRESHOLD for s in signals)),
             "choice of the rules": float(candidate.step == choice),
@@ -125,14 +134,18 @@ def candidates(trace: Trace, signals: list[Signal]) -> list[Candidate]:
     sums = [sum(WEIGHTS[name] * value for name, value in line.items()) for line in lines]
     top = max(sums, default=0.0)
     odds = [math.exp(value - top) for value in sums]
+    total = sum(odds)
     longest = max((line["length"] for line in lines), default=0.0)
     whole = not any(s.untold for steps, _ in cut for s in steps)  # only then it is known which one is long
     out = []
     for (steps, found), line, chance in zip(cut, lines, odds):
-        weights = {s.index: sum(x.weight for x in found if x.step == s.index and x.kind not in PRIORS) for s in steps}
+        weights = dict.fromkeys((s.index for s in steps), 0.0)
+        for x in found:
+            if x.kind not in PRIORS and x.step in weights:
+                weights[x.step] += x.weight
         at = max(steps, key=lambda s: (weights[s.index], alters(s), -s.index))
         said = any(x.kind == "first-change" for x in found)
         place = ("the longest contribution of the run" if whole and line["length"] == longest and len(cut) > 2
                  else "a call that changes something" if line["changes something"] and not said else "a long contribution" if whole and line["long"] else "")
-        out.append(Candidate(at.index, at.agent, found, (1 - FLOOR) * chance / sum(odds) + FLOOR / len(cut), place, [s.index for s in steps]))
+        out.append(Candidate(at.index, at.agent, found, (1 - FLOOR) * chance / total + FLOOR / len(cut), place, [s.index for s in steps]))
     return sorted(out, key=lambda c: (-c.probability, c.step))

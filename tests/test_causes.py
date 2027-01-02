@@ -156,16 +156,21 @@ def test_the_chances_of_a_run_add_up_to_one():
         a: sum(c.probability for c in result.candidates if c.agent == a) for a in trace.agents()}
 
 
+LOOP = 'Let us assume that it rains. {"is_in_loop": {"answer": true}}'  # an assumption, and the step before it was no progress
+
+
 @pytest.mark.parametrize("turns, opening, label, confidence, words", [
     (1, "a message", "Possible cause", "medium", "it is the only step of an agent in the log"),
     (2, "a message", "Possible cause", "medium", "50% that the run was lost here"),
-    (2, "Let us assume that it rains.", "Decisive step", "high", "50% that the run was lost here"),
-    (4, "Let us assume that it rains.", "Possible cause", "medium", "25% that the run was lost here, 75% that it was at one of the three steps below"),
-    (5, "Let us assume that it rains.", "Possible cause", "low", "20% that the run was lost here, 60% that it was at one of the three steps below")])
+    (2, "Let us assume that it rains.", "Possible cause", "medium", "50% that the run was lost here"),
+    (2, LOOP, "Decisive step", "high", "50% that the run was lost here"),
+    (4, LOOP, "Possible cause", "medium", "25% that the run was lost here, 75% that it was at one of the three steps below"),
+    (5, LOOP, "Possible cause", "low", "20% that the run was lost here, 60% that it was at one of the three steps below")])
 def test_words_and_figures_belong_together(monkeypatch, turns, opening, label, confidence, words):
-    """"Decisive step" needs both: more likely than not, and evidence in the log."""
+    """"Decisive step" needs both: more likely than not, and strong evidence in the log, here two kinds that agree."""
     monkeypatch.setattr(ranking, "WEIGHTS", dict.fromkeys(ranking.WEIGHTS, 0.0))  # every turn is as likely as the others
-    result = attribute(team(*[(f"Agent {n}", f"message {n}" if n else opening) for n in range(turns)]))
+    said = [opening, LOOP, *(f"message {n}" for n in range(2, 9))] if opening == LOOP else [opening, *(f"message {n}" for n in range(1, 9))]
+    result = attribute(team(*[(f"Agent {n}", said[n]) for n in range(turns)]))
     assert (result.label, result.confidence, result.why_so_sure()) == (label, confidence, words)
 
 
@@ -199,7 +204,7 @@ def test_what_counts_as_a_change():
     assert changed("get_order", {"order_id": "#W1"}) == changed("cancel_order", {"order_id": "#W1"}, "Error: unknown order") == 0
     assert changed("bash", {"command": "echo x > /tmp/x.py && cat /tmp/x.py > src/a.py"}) == changed("transfer_to_savings", {"amount": 9}) == 1
     assert changed("edit_file", {"path": "tests/test_a.py"}) == changed("edit_file", {"path": "src/a_test.go"}) == changed("bash", {"command": "cat > /tmp/try.py << 'E'\nx\nE"}) == 0
-    never = from_messages([WEATHER, asks(("a", "cancel_order", {"order_id": "#W1"})), {"role": "assistant", "content": "Well."}])
+    never = from_messages([WEATHER, asks(("a", "cancel_order", {"order_id": "#W1"}), ("b", "get_order", {"order_id": "#W1"})), gives("b", "open"), {"role": "assistant", "content": "Well."}])
     assert lines(never)[0]["changes something"] == 0
     assert not any(line["changes something"] for line in lines(RUNS["a rate is made up, and a wrong payment was held back"][0]))  # the weight was not learned for teams
 
@@ -377,6 +382,6 @@ def test_a_log_of_several_runs_is_named(tmp_path, capsys):
     spans = [span("1", "chat", 1, **{"agent.name": "a", "output.messages": [{"role": "assistant", "parts": [{"type": "text", "content": "x"}]}]}) | {"traceId": t} for t in ("t1", "t2")]
     log.write_text(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}), encoding="utf-8")
     assert main(["analyze", str(log)]) == 0
-    assert "the log holds 2 traces, read here as one run; --run 0 reads the first one alone" in capsys.readouterr().err
+    assert "the log holds 2 runs, read here as one; --run 0 reads the first one alone" in capsys.readouterr().err
     assert main(["analyze", str(log), "--run", "t2"]) == 0
     assert capsys.readouterr().err == ""

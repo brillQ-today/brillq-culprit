@@ -6,12 +6,13 @@ import argparse
 import importlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 from . import __version__
-from ._console import echo, report_option, run_cli, save_report
+from ._console import echo, one_line, report_option, run_cli, save_report
 from .attribute import Attribution, attribute, printable, where
 from .decisions import expected_call
 from .judge import PROTOCOLS, Judge
@@ -57,30 +58,39 @@ def _expected_calls(path: str | None) -> list[Any] | None:
     return calls
 
 
+MARKUP = re.compile(r"[\\`*\[\]<>|~&$]|(?<!\w)_|_(?!\w)|:(?=//)|(?<=www)\.")  # what Markdown would act on, a bare address among it
+MENTION = re.compile(r"(?<=@)(?=\w)|(?<=#)(?=\d)")  # "@name" and "#12" call a person or an issue, also behind a backslash
+
+
+def _literal(text: object) -> str:
+    """Text from a log as Markdown that shows it as it is, on one line: no link, no picture, no markup, no mention."""
+    return MENTION.sub("<!-- -->", MARKUP.sub(r"\\\g<0>", one_line(printable(str(text)))))
+
+
 def _markdown(result: Attribution, trace: Trace) -> str:
     lines = ["## Failure attribution", ""]
     if result.step is None:
         return "\n".join([*lines, "No responsible step found.", ""])
-    lines += [f"- {result.label}: **{result.step}** ({result.agent}){where(trace, result.step)}",
-              f"- Confidence: {result.confidence}, {result.why_so_sure()}", f"- Why: {result.reason}",
-              f"- Method: {result.method}", ""]
+    lines += [f"- {result.label}: **{result.step}** ({_literal(result.agent)}){_literal(where(trace, result.step))}",
+              f"- Confidence: {result.confidence}, {result.why_so_sure()}", *([f"- Note: {_literal(result.note)}"] if result.note else []),
+              f"- Why: {_literal(result.reason)}", f"- Method: {result.method}", ""]
     if result.candidates:
         lines += ["| | Step | Agent | How likely | Why |", "|---|---|---|---|---|"]
-        for n, c in enumerate(result.causes, 1):
-            agent, why = (text.replace("|", "\\|") for text in (c.agent, c.why))
-            lines.append(f"| {n} | {c.step} | {agent} | {c.probability:.0%} | {why} |")
-    return printable("\n".join(lines)) + "\n"
+        lines += [f"| {n} | {c.step} | {_literal(c.agent)} | {c.probability:.0%} | {_literal(c.why)} |" for n, c in enumerate(result.causes, 1)]
+    return "\n".join(lines) + "\n"
 
 
 def _analyze(args: argparse.Namespace) -> int:
     trace = load(args.trace, run=args.run, question=args.question or "", tool_agents=set(args.tool_agent))
-    several = len({step.meta.get("trace") for step in trace.steps})
+    several = len({step.meta.get("run") for step in trace.steps})
     if several > 1:
-        echo(f"brillq-culprit: the log holds {several} traces, read here as one run; --run 0 reads the first one alone", file=sys.stderr)
+        echo(f"brillq-culprit: the log holds {several} runs, read here as one; --run 0 reads the first one alone", file=sys.stderr)
     judge = _judge(args.judge)
     known = {"expected_calls": _expected_calls(args.expected_calls), "silent_tools": args.silent_tool}
     if judge is not None:
         result = PROTOCOLS[args.protocol](trace, judge, args.expected, **known)
+        if result.note:
+            echo(f"brillq-culprit: {result.note}", file=sys.stderr)
     else:
         result = attribute(trace, args.expected, **known)
     if args.report:
@@ -107,7 +117,8 @@ def _bench(args: argparse.Namespace) -> int:
         if args.method in BASELINES:
             return BASELINES[args.method](case)
         if judge is not None:
-            return PROTOCOLS[args.method](case.trace, judge, truth)
+            result = PROTOCOLS[args.method](case.trace, judge, truth)
+            return Attribution(None, None, result.note, args.method) if result.note else result  # no answer of the judge is no hit of the judge
         return attribute(case.trace, truth)
 
     if args.method in PROTOCOLS and judge is None:
@@ -140,7 +151,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("analyze", help="attribute the failure in one trace")
     p.add_argument("trace", help="messages JSON, {\"history\": [...]}, OTLP JSON or JSON lines")
-    p.add_argument("--run", help="which run of a log that holds several: its number, counted from 0, or its trace id")
+    p.add_argument("--run", help="which run of a log that holds several: its number, counted from 0, or its trace or conversation id")
     p.add_argument("--question", help="the task, when the trace does not start with it")
     p.add_argument("--expected", help="the correct answer, when known")
     p.add_argument("--expected-calls", metavar="FILE", help="the tool calls that solve the task, when known: a JSON list of "

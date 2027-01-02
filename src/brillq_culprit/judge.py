@@ -8,17 +8,19 @@ so any provider or local model can be used. Four protocols:
   (one call, two when it rejects them all).
 
 The first three follow the protocols of the Who&When paper (Zhang et al., ICML 2025). The word of a model is
-an opinion, not evidence: the confidence of a result says how much the log itself has to show for the named step."""
+an opinion, not evidence: the confidence of a result says how much the log itself has to show for the named step.
+When the judge fails, or names no step of the run, the verdict of the log stands, and its ``note`` says so."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import Any
 
+from ._console import one_line
 from .attribute import Attribution, attribute
-from .ranking import THRESHOLD
 from .trace import Trace
 
 Judge = Callable[[str], str]
@@ -51,8 +53,20 @@ def _prepare(trace: Trace, ground_truth: str | None, expected_calls: Iterable[An
     return attribute(trace, ground_truth, expected_calls=calls, silent_tools=silent_tools), "\n\n".join(parts)
 
 
+class _Failed(Exception):
+    """The judge raised an error."""
+
+
 def _ask(judge: Judge, prompt: str) -> str:
-    return str(judge(prompt) or "")  # a client may return None for a refused or empty answer
+    try:
+        return str(judge(prompt) or "")  # a client may return None for a refused or empty answer
+    except Exception as error:
+        raise _Failed(f"failed ({type(error).__name__}: {one_line(error)})") from error
+
+
+def _by_the_log(evidence: Attribution, judge: str) -> Attribution:
+    """The verdict of the log, which stands when the judge gives none. ``judge`` says what the judge did instead."""
+    return replace(evidence, note=f"the judge {judge}, so this is the verdict of the log alone")
 
 
 def _choice(answer: str, *words: str) -> str | None:
@@ -101,17 +115,14 @@ def _parse(answer: str, trace: Trace) -> tuple[str | None, int | None, str]:
 
 def _result(trace: Trace, agent: str | None, step: int | None, reason: str, method: str, evidence: Attribution) -> Attribution:
     """The step that the judge named. Its confidence rests on the evidence that the log has for this step."""
-    confidence = "low"
-    if step is not None and 0 <= step < len(trace):
-        author = trace.author_of(step)
-        if agent is None or author != step or agent in trace.tool_agents:
-            agent = trace.steps[author].agent  # a tool output is blamed on the agent that called the tool
-        step = author
-        shown = next((c.evidence for c in evidence.candidates if step in c.turn), 0.0)
-        confidence = "high" if shown >= THRESHOLD else "medium" if shown else "low"
-    else:
-        step = None
-    return Attribution(agent, step, reason, method, evidence.candidates, evidence.agent_shares, confidence)
+    if step is None or not 0 <= step < len(trace):
+        return _by_the_log(evidence, "gave no answer that names a step" if step is None else f"named step {step}, which the log does not have")
+    author = trace.author_of(step)
+    if agent is None or author != step or agent in trace.tool_agents:
+        agent = trace.steps[author].agent  # a tool output is blamed on the agent that called the tool
+    shown = next((c for c in evidence.candidates if author in c.turn), None)
+    confidence = "low" if shown is None or not shown.evidence else "high" if shown.strength == 2 else "medium"
+    return Attribution(agent, author, reason, method, evidence.candidates, evidence.agent_shares, confidence)
 
 
 def all_at_once(trace: Trace, judge: Judge, ground_truth: str | None = None, max_chars: int = 1500, *,
@@ -119,39 +130,52 @@ def all_at_once(trace: Trace, judge: Judge, ground_truth: str | None = None, max
     evidence, header = _prepare(trace, ground_truth, expected_calls, silent_tools)
     prompt = (f"{header}\n\nConversation:\n{render(trace, max_chars=max_chars)}\n\n"
               'Answer with JSON only: {"agent": "<agent name>", "step": <step number>, "reason": "<one sentence>"}')
-    agent, step, reason = _parse(_ask(judge, prompt), trace)
+    try:
+        agent, step, reason = _parse(_ask(judge, prompt), trace)
+    except _Failed as what:
+        return _by_the_log(evidence, str(what))
     return _result(trace, agent, step, reason, "all-at-once", evidence)
 
 
 def step_by_step(trace: Trace, judge: Judge, ground_truth: str | None = None, max_chars: int = 1500, *,
                  expected_calls: Iterable[Any] | None = None, silent_tools: Iterable[str] = ()) -> Attribution:
     evidence, header = _prepare(trace, ground_truth, expected_calls, silent_tools)
+    unread = 0
     for step in trace.steps[1:]:
         if not trace.acts(step):
             continue
         prompt = (f"{header}\n\nConversation so far:\n"
                   f"{render(trace, 0, step.index + 1, max_chars)}\n\n"
                   f"Is step {step.index} ({step.agent}) the decisive mistake? Answer YES or NO, then one sentence.")
-        answer = _ask(judge, prompt)
-        if _choice(answer, "YES", "NO") == "YES":
+        try:
+            answer = _ask(judge, prompt)
+        except _Failed as what:
+            return _by_the_log(evidence, str(what))
+        choice = _choice(answer, "YES", "NO")
+        if choice == "YES":
             return _result(trace, step.agent, step.index, answer.strip()[:300], "step-by-step", evidence)
-    return Attribution(None, None, "the judge found no decisive step", "step-by-step")
+        unread += choice is None
+    return _by_the_log(evidence, f"gave {unread} answers without YES or NO and named no step" if unread else "called no step the decisive mistake")
 
 
 def binary_search(trace: Trace, judge: Judge, ground_truth: str | None = None, max_chars: int = 1500, *,
                   expected_calls: Iterable[Any] | None = None, silent_tools: Iterable[str] = ()) -> Attribution:
     evidence, header = _prepare(trace, ground_truth, expected_calls, silent_tools)
     low, high = 0, len(trace) - 1
+    if high < 0:
+        return evidence
     while low < high:
         middle = (low + high) // 2
         prompt = (f"{header}\n\nSteps {low} to {high}:\n"
                   f"{render(trace, low, high + 1, max_chars)}\n\n"
                   f"Is the decisive mistake in steps {low} to {middle} (answer UPPER) or in steps {middle + 1} to "
                   f"{high} (answer LOWER)? Answer UPPER or LOWER, then one sentence.")
-        half = _choice(_ask(judge, prompt), "UPPER", "LOWER")
+        try:
+            half = _choice(_ask(judge, prompt), "UPPER", "LOWER")
+        except _Failed as what:
+            return _by_the_log(evidence, str(what))
         if half is None:
-            return Attribution(None, None, f"the judge did not answer UPPER or LOWER for steps {low} to {high}",
-                               "binary-search")
+            return _by_the_log(evidence, f"did not answer UPPER or LOWER for steps {low} to {high}")
         if half == "LOWER":
             low = middle + 1
         else:
@@ -162,7 +186,8 @@ def binary_search(trace: Trace, judge: Judge, ground_truth: str | None = None, m
 def shortlist(trace: Trace, judge: Judge, ground_truth: str | None = None, k: int = 5, window: int = 2,
               max_chars: int = 1200, *, expected_calls: Iterable[Any] | None = None,
               silent_tools: Iterable[str] = ()) -> Attribution:
-    """Let the evidence narrow the search and the judge decide; falls back to ``all_at_once``."""
+    """Let the evidence narrow the search and the judge decide. When it takes none of these steps, it is asked about the
+    whole run, as in ``all_at_once``."""
     expected_calls = None if expected_calls is None else list(expected_calls)  # they may be needed twice
     silent_tools = list(silent_tools)
     evidence, header = _prepare(trace, ground_truth, expected_calls, silent_tools)
@@ -178,11 +203,13 @@ def shortlist(trace: Trace, judge: Judge, ground_truth: str | None = None, k: in
               + "\n\n".join(blocks)
               + "\n\nWhich candidate is the decisive mistake? If none is, answer with step null. Answer with JSON only: "
               '{"agent": "<agent name>", "step": <step number or null>, "reason": "<one sentence>"}')
-    agent, step, reason = _parse(_ask(judge, prompt), trace)
+    try:
+        agent, step, reason = _parse(_ask(judge, prompt), trace)
+    except _Failed as what:
+        return _by_the_log(evidence, str(what))
     if step is None or not 0 <= step < len(trace) or trace.author_of(step) not in picks:
         result = all_at_once(trace, judge, ground_truth, max_chars, expected_calls=expected_calls, silent_tools=silent_tools)
-        result.method = "shortlist+all-at-once"
-        return result
+        return result if result.note else replace(result, method="shortlist+all-at-once")
     return _result(trace, agent, step, reason, "shortlist", evidence)
 
 
